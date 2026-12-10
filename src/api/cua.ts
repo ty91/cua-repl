@@ -1,5 +1,6 @@
 import type { DriverCapabilities } from "../driver/capabilities.ts";
 import type { AXCondition, AXStateResult } from "../driver/native-ax.ts";
+import type { SessionMetricsSnapshot } from "../telemetry/metrics.ts";
 
 export interface ObservationOptions {
   readonly emit?: boolean;
@@ -1088,6 +1089,7 @@ export interface BrowserHandle {
 
 export interface CuaApi {
   help(): Promise<string>;
+  metrics(): Promise<SessionMetricsSnapshot>;
   getState(options?: ObservationOptions): Promise<DesktopDiscoveryState>;
   listApps(options?: ListAppsOptions): Promise<readonly AppInfo[]>;
   listWindows(options?: ListWindowsOptions): Promise<readonly WindowInfo[]>;
@@ -1632,6 +1634,7 @@ function hydrateHandle(rpc: WorkerRpcInvoker, rawValue: unknown): unknown {
 export function createCuaApi(rpc: WorkerRpcInvoker): CuaApi {
   return Object.freeze({
     help: async () => (await rpc("cua.help", [])) as string,
+    metrics: async () => (await rpc("cua.metrics", [])) as SessionMetricsSnapshot,
     getState: async (options?: ObservationOptions) =>
       markIfObserved(
         await rpc("cua.getState", [options ?? {}]),
@@ -1796,7 +1799,7 @@ export function formatHelpGuide(
 
   if (!capabilities || capabilities.discovery) {
     lines.push(
-      "- Discovery: cua.getState(opts?), cua.listApps(opts?), cua.listWindows(opts?), cua.help()",
+      "- Discovery: cua.getState(opts?), cua.listApps(opts?), cua.listWindows(opts?), cua.help(), cua.metrics()",
     );
   }
   if (!capabilities || capabilities.nativeApps) {

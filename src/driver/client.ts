@@ -117,6 +117,7 @@ export class CuaDriverClient implements DriverBridge {
     this.transport = transport;
     this.client = client;
     this.capabilities = detectDriverCapabilities(tools);
+    this.metrics?.recordDriverConnect();
     return this.capabilities;
   }
 

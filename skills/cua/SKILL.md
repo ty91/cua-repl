@@ -12,7 +12,7 @@ Operate macOS native apps and Chromium browser tabs through `cua-repl` instead o
 - `cua_driver_repl({ code, timeout_ms? })` — Run a JavaScript cell in a persistent, isolated worker. Top-level `await` and `let`/`const` bindings persist across cells in the same MCP connection. No filesystem, network, shell, or `process.env` access exists inside the worker.
 - `cua_driver_repl_reset({})` — Terminate the worker and close the underlying Cua Driver session (including any driver-owned isolated browser). The next cell starts in a fresh context.
 
-Call `await cua.help()` inside a cell whenever you want to re-check live driver capabilities and available methods.
+Call `await cua.help()` inside a cell whenever you want to re-check live driver capabilities and available methods, or `await cua.metrics()` to inspect session startup, cell duration, driver call timings, and connection reuse.
 
 ## Core Workflow
 

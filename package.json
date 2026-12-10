@@ -10,10 +10,12 @@
     "cua-repl": "./dist/cli.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
     "typecheck": "tsc -p tsconfig.test.json --noEmit",
     "test": "node --test test/**/*.test.ts",
-    "start": "node ./src/cli.ts"
+    "start": "node ./src/cli.ts",
+    "prepack": "pnpm run build",
+    "install:local": "node ./scripts/install-local.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -24,5 +26,12 @@
     "@types/node": "^24",
     "typescript": "^7.0.2"
   },
-  "packageManager": "pnpm@11.10.0"
+  "packageManager": "pnpm@11.10.0",
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "SPEC.md",
+    "ROADMAP.md"
+  ]
 }

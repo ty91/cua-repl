@@ -50,6 +50,7 @@ interface PendingEval {
 export class WorkerHost {
   private readonly rpcHandler: HostRpcHandler;
   private readonly limits: WorkerHostLimits;
+  private readonly onWorkerSpawn: (() => void) | undefined;
   private worker: Worker | null = null;
   private readyPromise: Promise<void> | null = null;
   private pendingEval: PendingEval | null = null;
@@ -61,9 +62,11 @@ export class WorkerHost {
   constructor(
     rpcHandler: HostRpcHandler,
     limits: Partial<WorkerHostLimits> = {},
+    onWorkerSpawn?: () => void,
   ) {
     this.rpcHandler = rpcHandler;
     this.limits = { ...DEFAULT_WORKER_LIMITS, ...limits };
+    this.onWorkerSpawn = onWorkerSpawn;
   }
 
   isContextFresh(): boolean {
@@ -100,6 +103,7 @@ export class WorkerHost {
 
     this.worker = worker;
     this.contextFresh = true;
+    this.onWorkerSpawn?.();
 
     this.readyPromise = new Promise<void>((resolve, reject) => {
       const onMessage = (message: WorkerToHostMessage) => {

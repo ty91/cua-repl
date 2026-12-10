@@ -163,6 +163,7 @@ export class ReplSession {
     this.worker = new WorkerHost(
       (method, params) => this.handleWorkerRpc(method, params),
       options.workerLimits,
+      () => this.metrics.recordWorkerSpawn(),
     );
   }
 
@@ -184,6 +185,8 @@ export class ReplSession {
           return formatHelpGuide(undefined, reason);
         }
       }
+      case "cua.metrics":
+        return this.metrics.snapshot();
       case "cua.listApps":
         return fetchApps(this.driver, asOptions<ListAppsOptions>(params[0]));
       case "cua.listWindows":
@@ -611,6 +614,8 @@ export class ReplSession {
     const includeApiGuide = !this.hasShownGuide;
     this.hasShownGuide = true;
     this.currentCellObservations = [];
+    const driverWasConnected = this.driver.isConnected();
+    const driverConnectCountBefore = this.metrics.getDriverConnectCount();
 
     const result: WorkerEvalResult = await this.worker.evaluate(code, timeoutMs);
     const initializedContext = result.initializedContext;
@@ -624,7 +629,15 @@ export class ReplSession {
       ...result.observations,
     ];
     this.currentCellObservations = [];
-    const metric = this.metrics.finishCell(start, result.ok);
+    const reusedWorker = !initializedContext;
+    const reusedDriver =
+      driverWasConnected &&
+      this.driver.isConnected() &&
+      this.metrics.getDriverConnectCount() === driverConnectCountBefore;
+    const metric = this.metrics.finishCell(start, result.ok, Date.now(), {
+      reusedWorker,
+      reusedDriver,
+    });
 
     const caps = this.driver.isConnected()
       ? this.driver.getCapabilities()

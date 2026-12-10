@@ -97,6 +97,9 @@ export function formatCellResult(
   return {
     content,
     ...(output.ok ? {} : { isError: true }),
+    _meta: {
+      metrics: output.metric,
+    },
   };
 }
 
