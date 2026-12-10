@@ -315,6 +315,25 @@ export interface VerifyStateResult {
   readonly raw?: Readonly<Record<string, unknown>>;
 }
 
+export interface ReadPageOptions extends ObservationOptions {
+  readonly action: "get_text" | "query_dom";
+  readonly cssSelector?: string;
+  readonly attributes?: readonly string[];
+}
+
+export interface ReadPageResult {
+  readonly action: "get_text" | "query_dom";
+  readonly windowId: number;
+  readonly pid: number;
+  readonly appName: string;
+  readonly source?: string;
+  readonly text?: string;
+  readonly elements?: readonly Readonly<Record<string, unknown>>[];
+  readonly truncated?: boolean;
+  readonly fallbackError?: string;
+  readonly raw?: Readonly<Record<string, unknown>>;
+}
+
 export interface NativeActionResult {
   readonly delivered: boolean;
   readonly effect: "confirmed" | "unverifiable";
@@ -464,16 +483,61 @@ export interface TabGetByRoleOptions {
   readonly visibleOnly?: boolean;
 }
 
-export type TabClickTarget =
+export type TabElementRefTarget =
   | PageElementLocator
   | string
-  | { readonly ref: string }
-  | CoordinateTarget;
+  | { readonly ref: string };
+
+export type TabClickTarget = TabElementRefTarget | CoordinateTarget;
 
 export interface TabClickOptions {
   readonly foreground?: boolean;
   readonly inputRoute?: "trusted" | "dom_event";
 }
+
+export interface TabPointerOptions {
+  readonly foreground?: boolean;
+  readonly inputRoute?: "trusted" | "dom_event";
+}
+
+export type TabDragDestination =
+  | TabElementRefTarget
+  | CoordinateTarget
+  | RelativePointTarget;
+
+export interface TabSelectOption {
+  readonly label?: string;
+  readonly value?: string;
+}
+
+export type TabDialogAction = "inspect" | "accept" | "dismiss";
+
+export interface TabDialogOptions {
+  readonly dialogId?: string;
+  readonly promptText?: string;
+  readonly foreground?: boolean;
+}
+
+export interface TabDialogResult {
+  readonly action: TabDialogAction;
+  readonly tabId: string;
+  readonly windowId: number;
+  readonly open: boolean;
+  readonly dialogId?: string;
+  readonly type?: string;
+  readonly message?: string;
+  readonly defaultPrompt?: string;
+  readonly resolved?: boolean;
+  readonly deliveryMode: "background" | "foreground";
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface TabDownloadOptions {
+  readonly destinationRoot: string;
+  readonly timeoutMs?: number;
+}
+
+export type TabMotionPolicyMode = "reduce" | "default";
 
 export interface TabTypeOptions {
   readonly replace?: boolean;
@@ -483,9 +547,7 @@ export interface TabTypeOptions {
 export type TabScrollTarget =
   | "viewport"
   | { readonly kind: "viewport" }
-  | PageElementLocator
-  | string
-  | { readonly ref: string }
+  | TabElementRefTarget
   | null
   | undefined;
 
@@ -508,6 +570,8 @@ export interface TabActionResult {
   readonly target: Record<string, unknown>;
   readonly message?: string;
   readonly nextObservation?: string;
+  readonly dialog?: Readonly<Record<string, unknown>>;
+  readonly details?: Readonly<Record<string, unknown>>;
 }
 
 export interface AppHandle {
@@ -576,6 +640,7 @@ export interface AppHandle {
     expect: readonly VerifyStatePredicate[],
     options?: VerifyStateOptions,
   ): Promise<VerifyStateResult>;
+  readPage(options: ReadPageOptions): Promise<ReadPageResult>;
 }
 
 export interface TabHandle {
@@ -601,7 +666,7 @@ export interface TabHandle {
     options?: TabClickOptions,
   ): Promise<TabActionResult>;
   typeText(
-    target: PageElementLocator | string | { readonly ref: string },
+    target: TabElementRefTarget,
     text: string,
     options?: TabTypeOptions,
   ): Promise<TabActionResult>;
@@ -609,6 +674,40 @@ export interface TabHandle {
     target?: TabScrollTarget,
     options?: TabScrollOptions,
   ): Promise<TabActionResult>;
+  select(
+    target: TabElementRefTarget,
+    option: TabSelectOption,
+  ): Promise<TabActionResult>;
+  dialog(
+    action: TabDialogAction,
+    options?: TabDialogOptions,
+  ): Promise<TabDialogResult>;
+  setInputFiles(
+    target: TabElementRefTarget,
+    files: readonly string[],
+  ): Promise<TabActionResult>;
+  download(
+    target: TabElementRefTarget,
+    options: TabDownloadOptions,
+  ): Promise<TabActionResult>;
+  hover(
+    target: TabClickTarget,
+    options?: TabPointerOptions,
+  ): Promise<TabActionResult>;
+  rightClick(
+    target: TabClickTarget,
+    options?: TabPointerOptions,
+  ): Promise<TabActionResult>;
+  doubleClick(
+    target: TabClickTarget,
+    options?: TabPointerOptions,
+  ): Promise<TabActionResult>;
+  drag(
+    from: TabClickTarget,
+    to: TabDragDestination,
+    options?: TabPointerOptions,
+  ): Promise<TabActionResult>;
+  setMotionPolicy(mode: TabMotionPolicyMode): Promise<TabActionResult>;
 }
 
 export interface BrowserHandle {
@@ -839,6 +938,10 @@ function createAppHandle(
       markIfObserved(
         await rpc("app.verifyState", [handleId, expect, options ?? {}]),
       ) as VerifyStateResult,
+    readPage: async (options: ReadPageOptions) =>
+      markIfObserved(
+        await rpc("app.readPage", [handleId, options]),
+      ) as ReadPageResult,
   };
 
   if (markObserved) {
@@ -954,6 +1057,53 @@ function createTabHandle(
         target ?? "viewport",
         options ?? {},
       ]) as Promise<TabActionResult>,
+    select: (target: TabElementRefTarget, option: TabSelectOption) =>
+      rpc("tab.select", [handleId, target, option]) as Promise<TabActionResult>,
+    dialog: (action: TabDialogAction, options?: TabDialogOptions) =>
+      rpc("tab.dialog", [
+        handleId,
+        action,
+        options ?? {},
+      ]) as Promise<TabDialogResult>,
+    setInputFiles: (target: TabElementRefTarget, files: readonly string[]) =>
+      rpc("tab.setInputFiles", [
+        handleId,
+        target,
+        files,
+      ]) as Promise<TabActionResult>,
+    download: (target: TabElementRefTarget, options: TabDownloadOptions) =>
+      rpc("tab.download", [
+        handleId,
+        target,
+        options,
+      ]) as Promise<TabActionResult>,
+    hover: (target: TabClickTarget, options?: TabPointerOptions) =>
+      rpc("tab.hover", [handleId, target, options ?? {}]) as Promise<TabActionResult>,
+    rightClick: (target: TabClickTarget, options?: TabPointerOptions) =>
+      rpc("tab.rightClick", [
+        handleId,
+        target,
+        options ?? {},
+      ]) as Promise<TabActionResult>,
+    doubleClick: (target: TabClickTarget, options?: TabPointerOptions) =>
+      rpc("tab.doubleClick", [
+        handleId,
+        target,
+        options ?? {},
+      ]) as Promise<TabActionResult>,
+    drag: (
+      from: TabClickTarget,
+      to: TabDragDestination,
+      options?: TabPointerOptions,
+    ) =>
+      rpc("tab.drag", [
+        handleId,
+        from,
+        to,
+        options ?? {},
+      ]) as Promise<TabActionResult>,
+    setMotionPolicy: (mode: TabMotionPolicyMode) =>
+      rpc("tab.setMotionPolicy", [handleId, mode]) as Promise<TabActionResult>,
   };
 
   if (markObserved) {
@@ -1153,6 +1303,7 @@ export function formatHelpGuide(
     if (hasTool("set_window_frame")) extendedNative.push("app.setFrame(frame)");
     if (hasTool("kill_app")) extendedNative.push("app.kill()");
     if (hasTool("verify_state")) extendedNative.push("app.verifyState(expect, opts?)");
+    if (hasTool("page")) extendedNative.push("app.readPage(opts)");
     if (extendedNative.length > 0) {
       lines.push(`  ${extendedNative.join(", ")}`);
     }
@@ -1169,6 +1320,25 @@ export function formatHelpGuide(
     lines.push(
       "  tab.getState(opts?), tab.getScreenshot(opts?), tab.goto(url), tab.waitFor(cond, opts?), tab.getByRole(role, opts?), tab.click(target, opts?), tab.typeText(target, text, opts?), tab.scroll(target?, opts?)",
     );
+    const hasTool = (name: string) =>
+      !capabilities || capabilities.availableTools.has(name);
+    const extendedBrowser: string[] = [];
+    if (hasTool("browser_select")) extendedBrowser.push("tab.select(target, opt)");
+    if (hasTool("browser_dialog")) extendedBrowser.push("tab.dialog(action, opts?)");
+    if (hasTool("browser_set_input_files")) extendedBrowser.push("tab.setInputFiles(target, files)");
+    if (hasTool("browser_download")) extendedBrowser.push("tab.download(target, opts)");
+    if (hasTool("browser_pointer")) {
+      extendedBrowser.push(
+        "tab.hover(target, opts?)",
+        "tab.rightClick(target, opts?)",
+        "tab.doubleClick(target, opts?)",
+        "tab.drag(from, to, opts?)",
+      );
+    }
+    if (hasTool("browser_motion_policy")) extendedBrowser.push("tab.setMotionPolicy(mode)");
+    if (extendedBrowser.length > 0) {
+      lines.push(`  ${extendedBrowser.join(", ")}`);
+    }
   }
 
   lines.push(

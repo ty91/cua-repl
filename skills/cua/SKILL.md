@@ -47,6 +47,7 @@ Call `await cua.help()` inside a cell whenever you want to re-check live driver 
 - `await app.drag(from, to, { button?, durationMs?, steps?, modifiers?, foreground?, postActionWait? })` — Drags between window capture (or zoom) coordinates.
 - `await app.bringToFront()` · `await app.setFrame({ x, y, width, height })` · `await app.kill()` — Explicitly activate, move/resize (invalidates prior screenshots), or terminate the app process (closes the handle).
 - `await app.verifyState(expect, { stableSamples?, timeoutMs?, includeScreenshot?, emit? })` — Deterministically evaluates 1-8 window/element predicates (`satisfied` / `unsatisfied` / `unknown`; `unknown` never implies `satisfied: true`).
+- `await app.readPage({ action: "get_text" | "query_dom", cssSelector?, attributes?, emit? })` — Read-only legacy browser compatibility path for Safari, Firefox, WKWebView, Tauri, or Electron windows not covered by `browser_*`.
 
 ```js
 // Cell 1: acquire handle + initial AX state
@@ -87,6 +88,12 @@ Use browser APIs for page content inside supported Chromium browsers; use native
 - `await tab.click(locator | ref | { captureId, x, y }, { foreground?, inputRoute? })` — Image pixels passed with `captureId` are automatically converted to viewport CSS pixels via `pixelToCssScaleX/Y`.
 - `await tab.typeText(locator | ref, text, { replace?, mode? })` — Types into a verified editable element; pass `{ replace: true }` to replace or clear (`""`) existing text.
 - `await tab.scroll("viewport" | locator | ref, { direction?, amount?, deltaX?, deltaY?, foreground?, inputRoute? })`
+- `await tab.select(locator | ref, { label | value })` — Selects an option on a native HTML `<select>` without opening its popup.
+- `await tab.dialog("inspect" | "accept" | "dismiss", { dialogId?, promptText?, foreground? })` — Inspects or resolves page-owned JS `alert`, `confirm`, `prompt`, or `beforeunload` dialogs (`tab.click()` also passes through open `dialog` metadata).
+- `await tab.setInputFiles(locator | ref, files)` — Assigns 1-32 absolute local regular file paths to an `<input type="file">` ref via CDP.
+- `await tab.download(locator | ref, { destinationRoot, timeoutMs? })` — Triggers a download through a live ref and saves it inside an explicitly approved directory.
+- `await tab.hover(target, opts?)` · `await tab.rightClick(target, opts?)` · `await tab.doubleClick(target, opts?)` · `await tab.drag(from, to, opts?)` — Pointer gestures via `browser_pointer` (`locator | ref | { captureId, x, y }`, with `captureId` pixel coordinates converted to viewport CSS pixels).
+- `await tab.setMotionPolicy("reduce" | "default")` — Emulates or clears `prefers-reduced-motion` on a driver-owned isolated browser tab.
 
 ```js
 // Cell 1: launch isolated browser and open target page

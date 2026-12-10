@@ -23,15 +23,24 @@ import {
   type PageElementLocator,
   type PrepareBrowserOptions,
   type PressKeyOptions,
+  type ReadPageOptions,
   type ScreenshotOptions,
   type SetValueOptions,
   type TabClickOptions,
   type TabClickTarget,
   type TabCondition,
+  type TabDialogAction,
+  type TabDialogOptions,
+  type TabDownloadOptions,
+  type TabDragDestination,
+  type TabElementRefTarget,
   type TabGetByRoleOptions,
+  type TabMotionPolicyMode,
+  type TabPointerOptions,
   type TabScreenshotOptions,
   type TabScrollOptions,
   type TabScrollTarget,
+  type TabSelectOption,
   type TabStateOptions,
   type TabTarget,
   type TabTypeOptions,
@@ -276,6 +285,11 @@ export class ReplSession {
           params[1] as readonly VerifyStatePredicate[],
           asOptions<VerifyStateOptions>(params[2]),
         );
+      case "app.readPage":
+        return this.nativeApps.readPage(
+          asHandleId(params[0]),
+          asOptions<ReadPageOptions>(params[1]),
+        );
       case "cua.getBrowser":
         return this.browsers.getBrowser(params[0] as string | BrowserTarget);
       case "cua.prepareBrowser":
@@ -339,6 +353,60 @@ export class ReplSession {
           asHandleId(params[0]),
           params[1] as TabScrollTarget,
           asOptions<TabScrollOptions>(params[2]),
+        );
+      case "tab.select":
+        return this.browsers.select(
+          asHandleId(params[0]),
+          params[1] as TabElementRefTarget,
+          asOptions<TabSelectOption>(params[2]),
+        );
+      case "tab.dialog":
+        return this.browsers.dialog(
+          asHandleId(params[0]),
+          params[1] as TabDialogAction,
+          asOptions<TabDialogOptions>(params[2]),
+        );
+      case "tab.setInputFiles":
+        return this.browsers.setInputFiles(
+          asHandleId(params[0]),
+          params[1] as TabElementRefTarget,
+          params[2] as readonly string[],
+        );
+      case "tab.download":
+        return this.browsers.download(
+          asHandleId(params[0]),
+          params[1] as TabElementRefTarget,
+          asOptions<TabDownloadOptions>(params[2]),
+        );
+      case "tab.hover":
+        return this.browsers.hover(
+          asHandleId(params[0]),
+          params[1] as TabClickTarget,
+          asOptions<TabPointerOptions>(params[2]),
+        );
+      case "tab.rightClick":
+        return this.browsers.rightClick(
+          asHandleId(params[0]),
+          params[1] as TabClickTarget,
+          asOptions<TabPointerOptions>(params[2]),
+        );
+      case "tab.doubleClick":
+        return this.browsers.doubleClick(
+          asHandleId(params[0]),
+          params[1] as TabClickTarget,
+          asOptions<TabPointerOptions>(params[2]),
+        );
+      case "tab.drag":
+        return this.browsers.drag(
+          asHandleId(params[0]),
+          params[1] as TabClickTarget,
+          params[2] as TabDragDestination,
+          asOptions<TabPointerOptions>(params[3]),
+        );
+      case "tab.setMotionPolicy":
+        return this.browsers.setMotionPolicy(
+          asHandleId(params[0]),
+          params[1] as TabMotionPolicyMode,
         );
       default:
         throw new Error(`RPC method "${method}" is not implemented yet.`);

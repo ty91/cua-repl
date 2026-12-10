@@ -21,6 +21,8 @@ import type {
   NativeActionResult,
   ObservationOptions,
   PressKeyOptions,
+  ReadPageOptions,
+  ReadPageResult,
   ScreenshotOptions,
   ScreenshotResult,
   SetValueOptions,
@@ -391,6 +393,21 @@ function normalizeVerifyPredicates(
     }
     return normalized;
   });
+}
+
+function formatReadPageText(result: ReadPageResult): string {
+  const sourcePart = result.source ? ` source=${result.source}` : "";
+  const truncatedPart = result.truncated ? " [truncated]" : "";
+  const header = `page.${result.action} window=${result.windowId} (${result.appName}, pid=${result.pid})${sourcePart}${truncatedPart}`;
+  if (result.action === "get_text") {
+    return `${header}\n${result.text ?? ""}`;
+  }
+  const elements = result.elements ?? [];
+  const lines = [`${header} — ${elements.length} element(s)`];
+  for (let i = 0; i < Math.min(elements.length, 40); i += 1) {
+    lines.push(`  [${i + 1}] ${JSON.stringify(elements[i])}`);
+  }
+  return lines.join("\n");
 }
 
 function formatVerifyStateText(result: VerifyStateResult): string {
@@ -2158,6 +2175,106 @@ export class NativeAppManager {
           },
         });
       }
+      return { __cuaObserved: true, data: result };
+    }
+
+    return result;
+  }
+
+  async readPage(
+    handleId: string,
+    options: ReadPageOptions,
+  ): Promise<
+    | ReadPageResult
+    | { readonly __cuaObserved: true; readonly data: ReadPageResult }
+  > {
+    await this.ensureToolAvailable("page");
+    if (
+      !options ||
+      (options.action !== "get_text" && options.action !== "query_dom")
+    ) {
+      throw new NativeAppError(
+        "InvalidReadPageOptionsError",
+        'app.readPage() requires options.action to be "get_text" or "query_dom".',
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    const args: Record<string, unknown> = {
+      pid: handle.pid,
+      window_id: handle.windowId,
+      action: options.action,
+      session: this.driver.sessionLabel,
+    };
+    if (options.cssSelector !== undefined) {
+      args["css_selector"] = options.cssSelector;
+    }
+    if (options.attributes && options.attributes.length > 0) {
+      args["attributes"] = [...options.attributes];
+    }
+
+    const res = await this.driver.callTool("page", args);
+    const refusal = extractRefusal(res);
+    if (refusal.refused) {
+      if (isWindowIdentityFailure(refusal.code, refusal.message)) {
+        this.markHandleClosed(handle, refusal.code ?? "window not found");
+        throw new NativeAppError(
+          "WindowClosedError",
+          `Window ${handle.windowId} (${handle.appName}, pid ${handle.pid}) is no longer available. Re-select with cua.getApp().`,
+        );
+      }
+      throw new NativeAppError(
+        "ReadPageError",
+        `app.readPage("${options.action}") failed on window ${handle.windowId} (${handle.appName}, pid ${handle.pid}) (${refusal.code ?? "refused"}): ${refusal.message}`,
+      );
+    }
+
+    const structured = getStructuredContent(res) ?? {};
+    const source =
+      typeof structured["source"] === "string" ? structured["source"] : undefined;
+    const text =
+      typeof structured["text"] === "string"
+        ? structured["text"]
+        : options.action === "get_text"
+          ? getResultText(res)
+          : undefined;
+    const rawElements = Array.isArray(structured["elements"])
+      ? structured["elements"]
+      : Array.isArray(structured["matches"])
+        ? structured["matches"]
+        : undefined;
+    const elements = rawElements
+      ?.map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => item !== null);
+    const truncated =
+      typeof structured["truncated"] === "boolean"
+        ? structured["truncated"]
+        : undefined;
+    const fallbackError =
+      typeof structured["fallback_error"] === "string"
+        ? structured["fallback_error"]
+        : typeof structured["triggering_error"] === "string"
+          ? structured["triggering_error"]
+          : undefined;
+
+    const result: ReadPageResult = {
+      action: options.action,
+      windowId: handle.windowId,
+      pid: handle.pid,
+      appName: handle.appName,
+      ...(source !== undefined ? { source } : {}),
+      ...(text !== undefined ? { text } : {}),
+      ...(elements !== undefined ? { elements } : {}),
+      ...(truncated !== undefined ? { truncated } : {}),
+      ...(fallbackError !== undefined ? { fallbackError } : {}),
+      ...(Object.keys(structured).length > 0 ? { raw: structured } : {}),
+    };
+
+    if (options.emit !== false) {
+      this.emit({
+        kind: "text",
+        label: "page",
+        text: formatReadPageText(result),
+      });
       return { __cuaObserved: true, data: result };
     }
 

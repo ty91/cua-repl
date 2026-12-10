@@ -14,12 +14,21 @@ import type {
   TabClickOptions,
   TabClickTarget,
   TabCondition,
+  TabDialogAction,
+  TabDialogOptions,
+  TabDialogResult,
+  TabDownloadOptions,
+  TabDragDestination,
+  TabElementRefTarget,
   TabGetByRoleOptions,
+  TabMotionPolicyMode,
   TabNavigateResult,
+  TabPointerOptions,
   TabScreenshotOptions,
   TabScreenshotResult,
   TabScrollOptions,
   TabScrollTarget,
+  TabSelectOption,
   TabStateOptions,
   TabStateResult,
   TabTarget,
@@ -553,6 +562,87 @@ function isPageElementLocator(value: unknown): value is PageElementLocator {
   );
 }
 
+function isTabCoordinateTarget(value: unknown): value is CoordinateTarget {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "captureId" in value &&
+    typeof (value as { readonly captureId: unknown }).captureId === "string" &&
+    "x" in value &&
+    typeof (value as { readonly x: unknown }).x === "number" &&
+    "y" in value &&
+    typeof (value as { readonly y: unknown }).y === "number"
+  );
+}
+
+function isTabRefTarget(value: unknown): value is TabElementRefTarget {
+  return (
+    typeof value === "string" ||
+    isPageElementLocator(value) ||
+    (typeof value === "object" &&
+      value !== null &&
+      "ref" in value &&
+      typeof (value as { readonly ref: unknown }).ref === "string")
+  );
+}
+
+function isPointLike(
+  value: unknown,
+): value is { readonly x: number; readonly y: number } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "x" in value &&
+    typeof (value as { readonly x: unknown }).x === "number" &&
+    Number.isFinite((value as { readonly x: number }).x) &&
+    "y" in value &&
+    typeof (value as { readonly y: unknown }).y === "number" &&
+    Number.isFinite((value as { readonly y: number }).y)
+  );
+}
+
+function extractDialogFromSummary(
+  summary: string,
+): Readonly<Record<string, unknown>> | undefined {
+  const match = summary.match(
+    /opened an?\s+(alert|confirm|prompt|beforeunload)\s+dialog[\s\S]*?\(dialog_id\s+([^)\s]+)\)/i,
+  );
+  if (!match) {
+    return undefined;
+  }
+  return {
+    kind: match[1]!.toLowerCase(),
+    dialog_id: match[2]!,
+  };
+}
+
+function extractTabActionDetails(
+  structured: Record<string, unknown> | null | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+  if (!structured) {
+    return undefined;
+  }
+  const omitted = new Set([
+    "status",
+    "effect",
+    "summary",
+    "message",
+    "refusal",
+    "code",
+    "error_code",
+    "dialog",
+  ]);
+  const details: Record<string, unknown> = {};
+  let hasEntries = false;
+  for (const [key, value] of Object.entries(structured)) {
+    if (!omitted.has(key) && value !== undefined) {
+      details[key] = value;
+      hasEntries = true;
+    }
+  }
+  return hasEntries ? details : undefined;
+}
+
 export class BrowserManager {
   private readonly driver: DriverBridge;
   private readonly emit: (observation: EmittedObservation) => void;
@@ -601,6 +691,16 @@ export class BrowserManager {
       );
     }
     return browser;
+  }
+
+  private async ensureToolAvailable(toolName: string): Promise<void> {
+    const caps = await this.driver.connect();
+    if (!caps.availableTools.has(toolName)) {
+      throw new BrowserError(
+        "UnsupportedDriverFeatureError",
+        `Driver tool "${toolName}" is not available in the connected cua-driver instance.`,
+      );
+    }
   }
 
   private getTabOrThrow(handleId: string): ManagedTab {
@@ -2158,6 +2258,460 @@ export class BrowserManager {
     return this.interpretTabAction(tab, "scroll", deliveryMode, targetSummary, res);
   }
 
+  async select(
+    tabHandleId: string,
+    target: TabElementRefTarget,
+    option: TabSelectOption,
+  ): Promise<TabActionResult> {
+    await this.ensureToolAvailable("browser_select");
+    const hasLabel = option?.label !== undefined;
+    const hasValue = option?.value !== undefined;
+    if (hasLabel === hasValue) {
+      throw new BrowserError(
+        "InvalidSelectOptionError",
+        "tab.select() requires exactly one of { label } or { value }.",
+      );
+    }
+    const tab = this.getTabOrThrow(tabHandleId);
+    const el = this.resolvePageRefOrThrow(tab, target);
+
+    const args: Record<string, unknown> = {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      ref: el.ref,
+      session: this.driver.sessionLabel,
+    };
+    if (option.label !== undefined) {
+      args["label"] = option.label;
+    } else if (option.value !== undefined) {
+      args["value"] = option.value;
+    }
+
+    const res = await this.driver.callTool("browser_select", args);
+    return this.interpretTabAction(
+      tab,
+      "select",
+      "background",
+      {
+        ref: el.ref,
+        role: el.role,
+        ...(option.label !== undefined ? { label: option.label } : {}),
+        ...(option.value !== undefined ? { value: option.value } : {}),
+      },
+      res,
+    );
+  }
+
+  async dialog(
+    tabHandleId: string,
+    action: TabDialogAction,
+    options: TabDialogOptions = {},
+  ): Promise<TabDialogResult> {
+    await this.ensureToolAvailable("browser_dialog");
+    if (action !== "inspect" && action !== "accept" && action !== "dismiss") {
+      throw new BrowserError(
+        "InvalidDialogOptionsError",
+        'tab.dialog() requires action to be "inspect", "accept", or "dismiss".',
+      );
+    }
+    if ((action === "accept" || action === "dismiss") && !options.dialogId) {
+      throw new BrowserError(
+        "InvalidDialogOptionsError",
+        `tab.dialog("${action}") requires options.dialogId obtained from tab.dialog("inspect") or a click result.`,
+      );
+    }
+    if (options.promptText !== undefined && action !== "accept") {
+      throw new BrowserError(
+        "InvalidDialogOptionsError",
+        'options.promptText is only valid when action is "accept".',
+      );
+    }
+
+    const tab = this.getTabOrThrow(tabHandleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+    const args: Record<string, unknown> = {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      action,
+      session: this.driver.sessionLabel,
+    };
+    if (action !== "inspect") {
+      args["delivery_mode"] = deliveryMode;
+    }
+    if (options.dialogId !== undefined) {
+      args["dialog_id"] = options.dialogId;
+    }
+    if (options.promptText !== undefined) {
+      args["prompt_text"] = options.promptText;
+    }
+
+    const res = await this.driver.callTool("browser_dialog", args);
+    const refusal = extractRefusal(res);
+    if (refusal.refused) {
+      if (isTabOrTargetGone(refusal.code, refusal.message)) {
+        this.markTabClosed(tab, refusal.code ?? "tab unavailable");
+        throw new BrowserError(
+          "TabClosedError",
+          `tab.dialog("${action}") failed because tab "${tab.tabId}" is no longer available: ${refusal.message}`,
+        );
+      }
+      throw new BrowserError(
+        "BrowserActionError",
+        `tab.dialog("${action}") on tab "${tab.tabId}" was refused (${refusal.code ?? "refused"}): ${refusal.message}`,
+      );
+    }
+
+    const structured = getStructuredContent(res) ?? {};
+    const dialogRec = asRecord(structured["dialog"]) ?? structured;
+    const dialogId =
+      typeof dialogRec["dialog_id"] === "string"
+        ? dialogRec["dialog_id"]
+        : options.dialogId;
+    const dialogType =
+      typeof dialogRec["kind"] === "string"
+        ? dialogRec["kind"]
+        : typeof dialogRec["dialog_type"] === "string"
+          ? dialogRec["dialog_type"]
+          : typeof dialogRec["type"] === "string"
+            ? dialogRec["type"]
+            : undefined;
+    const dialogMessage =
+      typeof dialogRec["message"] === "string"
+        ? dialogRec["message"]
+        : getResultText(res) || undefined;
+    const defaultPrompt =
+      typeof dialogRec["default_prompt"] === "string"
+        ? dialogRec["default_prompt"]
+        : undefined;
+    const open =
+      action === "inspect"
+        ? typeof structured["present"] === "boolean"
+          ? structured["present"]
+          : typeof structured["open"] === "boolean"
+            ? structured["open"]
+            : asRecord(structured["dialog"]) !== null || typeof dialogRec["dialog_id"] === "string"
+        : false;
+    const details = extractTabActionDetails(structured);
+
+    return {
+      action,
+      tabId: tab.tabId,
+      windowId: tab.windowId,
+      open,
+      ...(dialogId !== undefined ? { dialogId } : {}),
+      ...(dialogType !== undefined ? { type: dialogType } : {}),
+      ...(dialogMessage !== undefined ? { message: dialogMessage } : {}),
+      ...(defaultPrompt !== undefined ? { defaultPrompt } : {}),
+      ...(action !== "inspect" ? { resolved: true } : {}),
+      deliveryMode,
+      ...(details !== undefined ? { details } : {}),
+    };
+  }
+
+  async setInputFiles(
+    tabHandleId: string,
+    target: TabElementRefTarget,
+    files: readonly string[],
+  ): Promise<TabActionResult> {
+    await this.ensureToolAvailable("browser_set_input_files");
+    if (
+      !Array.isArray(files) ||
+      files.length < 1 ||
+      files.length > 32 ||
+      files.some((f) => typeof f !== "string" || !f.startsWith("/"))
+    ) {
+      throw new BrowserError(
+        "InvalidInputFilesError",
+        "tab.setInputFiles() requires 1 to 32 absolute local file paths.",
+      );
+    }
+    const tab = this.getTabOrThrow(tabHandleId);
+    const el = this.resolvePageRefOrThrow(tab, target);
+
+    const res = await this.driver.callTool("browser_set_input_files", {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      ref: el.ref,
+      files: [...files],
+      session: this.driver.sessionLabel,
+    });
+    return this.interpretTabAction(
+      tab,
+      "setInputFiles",
+      "background",
+      { ref: el.ref, role: el.role, fileCount: files.length },
+      res,
+    );
+  }
+
+  async download(
+    tabHandleId: string,
+    target: TabElementRefTarget,
+    options: TabDownloadOptions,
+  ): Promise<TabActionResult> {
+    await this.ensureToolAvailable("browser_download");
+    if (
+      !options ||
+      typeof options.destinationRoot !== "string" ||
+      !options.destinationRoot.startsWith("/")
+    ) {
+      throw new BrowserError(
+        "InvalidDownloadOptionsError",
+        "tab.download() requires options.destinationRoot to be an absolute directory path.",
+      );
+    }
+    if (
+      options.timeoutMs !== undefined &&
+      (!Number.isInteger(options.timeoutMs) ||
+        options.timeoutMs < 1 ||
+        options.timeoutMs > 600_000)
+    ) {
+      throw new BrowserError(
+        "InvalidDownloadOptionsError",
+        "tab.download() options.timeoutMs must be an integer between 1 and 600000.",
+      );
+    }
+
+    const tab = this.getTabOrThrow(tabHandleId);
+    const el = this.resolvePageRefOrThrow(tab, target);
+
+    const args: Record<string, unknown> = {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      ref: el.ref,
+      destination_root: options.destinationRoot,
+      session: this.driver.sessionLabel,
+    };
+    if (options.timeoutMs !== undefined) {
+      args["timeout_ms"] = options.timeoutMs;
+    }
+
+    const res = await this.driver.callTool("browser_download", args);
+    return this.interpretTabAction(
+      tab,
+      "download",
+      "background",
+      { ref: el.ref, role: el.role },
+      res,
+    );
+  }
+
+  private async dispatchSimplePointer(
+    tabHandleId: string,
+    action: "hover" | "right_click" | "double_click",
+    methodName: string,
+    target: TabClickTarget,
+    options: TabPointerOptions = {},
+  ): Promise<TabActionResult> {
+    await this.ensureToolAvailable("browser_pointer");
+    const tab = this.getTabOrThrow(tabHandleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+    const args: Record<string, unknown> = {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      session: this.driver.sessionLabel,
+      action,
+      delivery_mode: deliveryMode,
+    };
+    if (options.inputRoute) {
+      args["input_route"] = options.inputRoute;
+    }
+
+    let targetSummary: Record<string, unknown>;
+    if (isTabCoordinateTarget(target)) {
+      if (options.inputRoute === "dom_event") {
+        throw new BrowserError(
+          "InvalidPointerOptionsError",
+          `${methodName} with inputRoute "dom_event" requires a page ref, not coordinates.`,
+        );
+      }
+      const { cssX, cssY } = this.resolveCaptureOrThrow(tab, target);
+      args["x"] = cssX;
+      args["y"] = cssY;
+      targetSummary = {
+        captureId: target.captureId,
+        x: target.x,
+        y: target.y,
+        viewportCssX: cssX,
+        viewportCssY: cssY,
+      };
+    } else if (isTabRefTarget(target)) {
+      const el = this.resolvePageRefOrThrow(tab, target);
+      args["ref"] = el.ref;
+      targetSummary = { ref: el.ref, role: el.role };
+    } else {
+      throw new BrowserError(
+        "InvalidPointerTargetError",
+        `${methodName} requires a page element locator/ref or { captureId, x, y }.`,
+      );
+    }
+
+    const res = await this.driver.callTool("browser_pointer", args);
+    return this.interpretTabAction(tab, methodName, deliveryMode, targetSummary, res);
+  }
+
+  async hover(
+    tabHandleId: string,
+    target: TabClickTarget,
+    options: TabPointerOptions = {},
+  ): Promise<TabActionResult> {
+    return this.dispatchSimplePointer(tabHandleId, "hover", "hover", target, options);
+  }
+
+  async rightClick(
+    tabHandleId: string,
+    target: TabClickTarget,
+    options: TabPointerOptions = {},
+  ): Promise<TabActionResult> {
+    return this.dispatchSimplePointer(
+      tabHandleId,
+      "right_click",
+      "rightClick",
+      target,
+      options,
+    );
+  }
+
+  async doubleClick(
+    tabHandleId: string,
+    target: TabClickTarget,
+    options: TabPointerOptions = {},
+  ): Promise<TabActionResult> {
+    return this.dispatchSimplePointer(
+      tabHandleId,
+      "double_click",
+      "doubleClick",
+      target,
+      options,
+    );
+  }
+
+  async drag(
+    tabHandleId: string,
+    from: TabClickTarget,
+    to: TabDragDestination,
+    options: TabPointerOptions = {},
+  ): Promise<TabActionResult> {
+    await this.ensureToolAvailable("browser_pointer");
+    const tab = this.getTabOrThrow(tabHandleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+    const args: Record<string, unknown> = {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      session: this.driver.sessionLabel,
+      action: "drag",
+      delivery_mode: deliveryMode,
+    };
+    if (options.inputRoute) {
+      args["input_route"] = options.inputRoute;
+    }
+
+    let fromCaptureId: string | null = null;
+    let fromSummary: Record<string, unknown>;
+    if (isTabCoordinateTarget(from)) {
+      if (options.inputRoute === "dom_event") {
+        throw new BrowserError(
+          "InvalidPointerOptionsError",
+          'tab.drag() with inputRoute "dom_event" requires a page ref origin, not coordinates.',
+        );
+      }
+      const { cssX, cssY } = this.resolveCaptureOrThrow(tab, from);
+      fromCaptureId = from.captureId;
+      args["x"] = cssX;
+      args["y"] = cssY;
+      fromSummary = {
+        captureId: from.captureId,
+        x: from.x,
+        y: from.y,
+        viewportCssX: cssX,
+        viewportCssY: cssY,
+      };
+    } else if (isTabRefTarget(from)) {
+      const fromEl = this.resolvePageRefOrThrow(tab, from);
+      args["ref"] = fromEl.ref;
+      fromSummary = { ref: fromEl.ref, role: fromEl.role };
+    } else {
+      throw new BrowserError(
+        "InvalidDragTargetError",
+        "tab.drag() origin must be a page element locator/ref or { captureId, x, y }.",
+      );
+    }
+
+    let toSummary: Record<string, unknown>;
+    if (isTabCoordinateTarget(to)) {
+      const { cssX, cssY } = this.resolveCaptureOrThrow(tab, to);
+      args["to_x"] = cssX;
+      args["to_y"] = cssY;
+      toSummary = {
+        captureId: to.captureId,
+        x: to.x,
+        y: to.y,
+        viewportCssX: cssX,
+        viewportCssY: cssY,
+      };
+    } else if (isTabRefTarget(to)) {
+      const toEl = this.resolvePageRefOrThrow(tab, to);
+      args["destination_ref"] = toEl.ref;
+      toSummary = { ref: toEl.ref, role: toEl.role };
+    } else if (isPointLike(to) && fromCaptureId !== null) {
+      const { cssX, cssY } = this.resolveCaptureOrThrow(tab, {
+        captureId: fromCaptureId,
+        x: to.x,
+        y: to.y,
+      });
+      args["to_x"] = cssX;
+      args["to_y"] = cssY;
+      toSummary = {
+        captureId: fromCaptureId,
+        x: to.x,
+        y: to.y,
+        viewportCssX: cssX,
+        viewportCssY: cssY,
+      };
+    } else {
+      throw new BrowserError(
+        "InvalidDragTargetError",
+        "tab.drag() destination must be a page element locator/ref, { captureId, x, y }, or { x, y } when origin uses a captureId.",
+      );
+    }
+
+    const res = await this.driver.callTool("browser_pointer", args);
+    return this.interpretTabAction(
+      tab,
+      "drag",
+      deliveryMode,
+      { from: fromSummary, to: toSummary },
+      res,
+    );
+  }
+
+  async setMotionPolicy(
+    tabHandleId: string,
+    mode: TabMotionPolicyMode,
+  ): Promise<TabActionResult> {
+    await this.ensureToolAvailable("browser_motion_policy");
+    if (mode !== "reduce" && mode !== "default") {
+      throw new BrowserError(
+        "InvalidMotionPolicyError",
+        'tab.setMotionPolicy() requires mode to be "reduce" or "default".',
+      );
+    }
+    const tab = this.getTabOrThrow(tabHandleId);
+    const res = await this.driver.callTool("browser_motion_policy", {
+      target_id: tab.targetId,
+      tab_id: tab.tabId,
+      mode,
+      session: this.driver.sessionLabel,
+    });
+    return this.interpretTabAction(
+      tab,
+      "setMotionPolicy",
+      "background",
+      { mode },
+      res,
+    );
+  }
+
   private interpretTabAction(
     tab: ManagedTab,
     action: string,
@@ -2187,6 +2741,9 @@ export class BrowserManager {
         : getResultText(res);
     const effect =
       refusal.effect === "unverifiable" ? "unverifiable" : "confirmed";
+    const dialog =
+      asRecord(structured?.["dialog"]) ?? extractDialogFromSummary(summary);
+    const details = extractTabActionDetails(structured);
 
     return {
       delivered: true,
@@ -2198,6 +2755,8 @@ export class BrowserManager {
       target,
       ...(summary.length > 0 ? { message: summary } : {}),
       ...(effect === "unverifiable" ? { nextObservation: "tab.getState()" } : {}),
+      ...(dialog !== undefined ? { dialog } : {}),
+      ...(details !== undefined ? { details } : {}),
     };
   }
 }
