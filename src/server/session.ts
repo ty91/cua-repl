@@ -1,8 +1,17 @@
 import {
   formatHelpGuide,
+  type AppClickOptions,
+  type AppClickTarget,
+  type AppTarget,
+  type AXStateOptions,
+  type InputActionOptions,
+  type LaunchAppOptions,
   type ListAppsOptions,
   type ListWindowsOptions,
   type ObservationOptions,
+  type PressKeyOptions,
+  type ScreenshotOptions,
+  type WaitForOptions,
 } from "../api/cua.ts";
 import { CuaDriverClient, type DriverBridge } from "../driver/client.ts";
 import {
@@ -11,6 +20,8 @@ import {
   fetchWindows,
   formatDesktopStateText,
 } from "../driver/discovery.ts";
+import { NativeAppManager } from "../driver/native-app.ts";
+import type { AXCondition } from "../driver/native-ax.ts";
 import { SessionMetrics, type CellMetric } from "../telemetry/metrics.ts";
 import {
   WorkerHost,
@@ -49,11 +60,19 @@ function asOptions<T extends object>(value: unknown): T {
   return {} as T;
 }
 
+function asHandleId(value: unknown): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("Invalid handle identifier.");
+  }
+  return value;
+}
+
 export class ReplSession {
   readonly metrics: SessionMetrics;
   readonly outputLimits: OutputLimits;
   private readonly driver: DriverBridge;
   private readonly worker: WorkerHost;
+  private readonly nativeApps: NativeAppManager;
   private hasShownGuide = false;
   private currentCellObservations: EmittedObservation[] = [];
 
@@ -69,6 +88,9 @@ export class ReplSession {
         ...(options.driverArgs !== undefined ? { args: options.driverArgs } : {}),
         metrics: this.metrics,
       });
+    this.nativeApps = new NativeAppManager(this.driver, (obs) =>
+      this.emitObservation(obs),
+    );
     this.worker = new WorkerHost(
       (method, params) => this.handleWorkerRpc(method, params),
       options.workerLimits,
@@ -83,42 +105,90 @@ export class ReplSession {
     method: string,
     params: readonly unknown[],
   ): Promise<unknown> {
-    if (method === "cua.help") {
-      try {
-        const caps = await this.driver.connect();
-        return formatHelpGuide(caps);
-      } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
-        return formatHelpGuide(undefined, reason);
+    switch (method) {
+      case "cua.help": {
+        try {
+          const caps = await this.driver.connect();
+          return formatHelpGuide(caps);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          return formatHelpGuide(undefined, reason);
+        }
       }
-    }
-
-    if (method === "cua.listApps") {
-      const options = asOptions<ListAppsOptions>(params[0]);
-      return fetchApps(this.driver, options);
-    }
-
-    if (method === "cua.listWindows") {
-      const options = asOptions<ListWindowsOptions>(params[0]);
-      return fetchWindows(this.driver, options);
-    }
-
-    if (method === "cua.getState") {
-      const options = asOptions<ObservationOptions>(params[0]);
-      const state = await fetchDesktopState(this.driver);
-      const shouldEmit = options.emit !== false;
-      if (shouldEmit) {
-        this.emitObservation({
-          kind: "text",
-          label: "state",
-          text: formatDesktopStateText(state),
-        });
-        return { __cuaObserved: true, data: state };
+      case "cua.listApps":
+        return fetchApps(this.driver, asOptions<ListAppsOptions>(params[0]));
+      case "cua.listWindows":
+        return fetchWindows(
+          this.driver,
+          asOptions<ListWindowsOptions>(params[0]),
+        );
+      case "cua.getState": {
+        const options = asOptions<ObservationOptions>(params[0]);
+        const state = await fetchDesktopState(this.driver);
+        if (options.emit !== false) {
+          this.emitObservation({
+            kind: "text",
+            label: "state",
+            text: formatDesktopStateText(state),
+          });
+          return { __cuaObserved: true, data: state };
+        }
+        return state;
       }
-      return state;
+      case "cua.getApp":
+        return this.nativeApps.getApp(params[0] as string | AppTarget);
+      case "cua.launch":
+        return this.nativeApps.launch(
+          String(params[0] ?? ""),
+          asOptions<LaunchAppOptions>(params[1]),
+        );
+      case "app.getAXState":
+        return this.nativeApps.getAXState(
+          asHandleId(params[0]),
+          asOptions<AXStateOptions>(params[1]),
+        );
+      case "app.emitLatestState":
+        return this.nativeApps.emitLatestState(
+          asHandleId(params[0]),
+          asOptions<ObservationOptions>(params[1]),
+        );
+      case "app.waitFor":
+        return this.nativeApps.waitFor(
+          asHandleId(params[0]),
+          params[1] as AXCondition,
+          asOptions<WaitForOptions>(params[2]),
+        );
+      case "app.getScreenshot":
+        return this.nativeApps.getScreenshot(
+          asHandleId(params[0]),
+          asOptions<ScreenshotOptions>(params[1]),
+        );
+      case "app.getAXStateAndScreenshot":
+        return this.nativeApps.getAXStateAndScreenshot(
+          asHandleId(params[0]),
+          asOptions<AXStateOptions & ScreenshotOptions>(params[1]),
+        );
+      case "app.click":
+        return this.nativeApps.click(
+          asHandleId(params[0]),
+          params[1] as AppClickTarget,
+          asOptions<AppClickOptions>(params[2]),
+        );
+      case "app.typeText":
+        return this.nativeApps.typeText(
+          asHandleId(params[0]),
+          String(params[1] ?? ""),
+          asOptions<InputActionOptions>(params[2]),
+        );
+      case "app.pressKey":
+        return this.nativeApps.pressKey(
+          asHandleId(params[0]),
+          String(params[1] ?? ""),
+          asOptions<PressKeyOptions>(params[2]),
+        );
+      default:
+        throw new Error(`RPC method "${method}" is not implemented yet.`);
     }
-
-    throw new Error(`RPC method "${method}" is not implemented yet.`);
   }
 
   async executeCell(
@@ -132,6 +202,9 @@ export class ReplSession {
 
     const result: WorkerEvalResult = await this.worker.evaluate(code, timeoutMs);
     const initializedContext = result.initializedContext;
+    if (result.workerTerminated) {
+      this.nativeApps.clear();
+    }
     const observations = [
       ...this.currentCellObservations,
       ...result.observations,
@@ -164,12 +237,14 @@ export class ReplSession {
 
   async reset(): Promise<void> {
     this.currentCellObservations = [];
+    this.nativeApps.clear();
     await this.worker.reset();
     await this.driver.close();
   }
 
   async close(): Promise<void> {
     this.currentCellObservations = [];
+    this.nativeApps.clear();
     await this.worker.reset();
     await this.driver.close();
   }
