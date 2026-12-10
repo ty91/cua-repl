@@ -720,6 +720,13 @@ export class BrowserManager {
     return tab;
   }
 
+  getTabIdentity(
+    tabHandleId: string,
+  ): { readonly targetId: string; readonly tabId: string } {
+    const tab = this.getTabOrThrow(tabHandleId);
+    return { targetId: tab.targetId, tabId: tab.tabId };
+  }
+
   private markTabClosed(tab: ManagedTab, reason: string): void {
     tab.closed = true;
     tab.closedReason = reason;

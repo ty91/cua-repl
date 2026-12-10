@@ -508,6 +508,13 @@ export class NativeAppManager {
     return this.captures.get(captureId)?.driverCaptureId;
   }
 
+  getHandleIdentity(
+    handleId: string,
+  ): { readonly pid: number; readonly windowId: number } {
+    const handle = this.getHandleOrThrow(handleId);
+    return { pid: handle.pid, windowId: handle.windowId };
+  }
+
   private async ensureToolAvailable(toolName: string): Promise<void> {
     const caps = await this.driver.connect();
     if (!caps.availableTools.has(toolName)) {

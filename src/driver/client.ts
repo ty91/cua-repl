@@ -106,11 +106,13 @@ export class CuaDriverClient implements DriverBridge {
 
     await client.connect(transport);
     const listed = await client.listTools();
-    const tools: DriverToolInfo[] = listed.tools.map((tool) =>
-      tool.description === undefined
-        ? { name: tool.name }
-        : { name: tool.name, description: tool.description },
-    );
+    const tools: DriverToolInfo[] = listed.tools.map((tool) => ({
+      name: tool.name,
+      ...(tool.description !== undefined ? { description: tool.description } : {}),
+      ...(tool.inputSchema !== undefined
+        ? { inputSchema: tool.inputSchema as Readonly<Record<string, unknown>> }
+        : {}),
+    }));
 
     this.transport = transport;
     this.client = client;

@@ -13,10 +13,13 @@ import {
   type AppTarget,
   type AXStateOptions,
   type BrowserTarget,
+  type CheckPermissionsOptions,
   type ClipboardReadOptions,
   type ClipboardWritePayload,
   type CoordinateTarget,
   type CreateDisplayOptions,
+  type CursorMotionOptions,
+  type CursorThemeOptions,
   type DesktopClickOptions,
   type DesktopHotkeyOptions,
   type DesktopMoveCursorOptions,
@@ -24,11 +27,15 @@ import {
   type DesktopScrollOptions,
   type DesktopStateOptions,
   type DesktopTypeTextOptions,
+  type DriverCallOptions,
+  type HealthReportOptions,
   type InputActionOptions,
+  type InstallExtensionOptions,
   type InvokeMenuOptions,
   type LaunchAppOptions,
   type LaunchAppTarget,
   type ListAppsOptions,
+  type ListSessionsOptions,
   type ListWindowsOptions,
   type ObservationOptions,
   type PageElementLocator,
@@ -39,6 +46,8 @@ import {
   type RelativePointTarget,
   type ScreenshotOptions,
   type SetValueOptions,
+  type StartRecordingOptions,
+  type StartSessionOptions,
   type TabClickOptions,
   type TabClickTarget,
   type TabCondition,
@@ -68,6 +77,7 @@ import {
 import { BrowserManager } from "../driver/browser.ts";
 import { CuaDriverClient, type DriverBridge } from "../driver/client.ts";
 import { DesktopManager } from "../driver/desktop.ts";
+import { NamespacesManager } from "../driver/namespaces.ts";
 import {
   fetchApps,
   fetchDesktopState,
@@ -129,6 +139,7 @@ export class ReplSession {
   private readonly nativeApps: NativeAppManager;
   private readonly browsers: BrowserManager;
   private readonly desktop: DesktopManager;
+  private readonly namespaces: NamespacesManager;
   private hasShownGuide = false;
   private currentCellObservations: EmittedObservation[] = [];
 
@@ -148,6 +159,7 @@ export class ReplSession {
     this.nativeApps = new NativeAppManager(this.driver, emit);
     this.browsers = new BrowserManager(this.driver, emit);
     this.desktop = new DesktopManager(this.driver, emit, this.nativeApps);
+    this.namespaces = new NamespacesManager(this.driver, emit);
     this.worker = new WorkerHost(
       (method, params) => this.handleWorkerRpc(method, params),
       options.workerLimits,
@@ -320,6 +332,15 @@ export class ReplSession {
           params[1] as ZoomRegion,
           asOptions<ObservationOptions>(params[2]),
         );
+      case "app.driverCall": {
+        const identity = this.nativeApps.getHandleIdentity(asHandleId(params[0]));
+        return this.namespaces.callDriverTool(
+          String(params[1] ?? ""),
+          asOptions<Record<string, unknown>>(params[2]),
+          asOptions<DriverCallOptions>(params[3]),
+          { pid: identity.pid, window_id: identity.windowId },
+        );
+      }
       case "cua.parseVisualRegions":
         return this.desktop.parseVisualRegions(
           String(params[0] ?? ""),
@@ -497,6 +518,85 @@ export class ReplSession {
         return this.browsers.setMotionPolicy(
           asHandleId(params[0]),
           params[1] as TabMotionPolicyMode,
+        );
+      case "tab.driverCall": {
+        const identity = this.browsers.getTabIdentity(asHandleId(params[0]));
+        return this.namespaces.callDriverTool(
+          String(params[1] ?? ""),
+          asOptions<Record<string, unknown>>(params[2]),
+          asOptions<DriverCallOptions>(params[3]),
+          { target_id: identity.targetId, tab_id: identity.tabId },
+        );
+      }
+      case "system.checkPermissions":
+        return this.namespaces.checkPermissions(
+          asOptions<CheckPermissionsOptions>(params[0]),
+        );
+      case "system.healthReport":
+        return this.namespaces.healthReport(
+          asOptions<HealthReportOptions>(params[0]),
+        );
+      case "system.getConfig":
+        return this.namespaces.getConfig();
+      case "system.setConfig":
+        return this.namespaces.setConfig(
+          asOptions<Record<string, unknown>>(params[0]),
+        );
+      case "system.getGuide":
+        return this.namespaces.getGuide(
+          typeof params[0] === "string" ? params[0] : undefined,
+        );
+      case "system.checkForUpdate":
+        return this.namespaces.checkForUpdate();
+      case "system.installExtension":
+        return this.namespaces.installExtension(
+          String(params[0] ?? ""),
+          asOptions<InstallExtensionOptions>(params[1]),
+        );
+      case "recording.start":
+        return this.namespaces.startRecording(
+          asOptions<StartRecordingOptions>(params[0]),
+        );
+      case "recording.stop":
+        return this.namespaces.stopRecording();
+      case "recording.state":
+        return this.namespaces.getRecordingState();
+      case "cursor.getState":
+        return this.namespaces.getCursorState();
+      case "cursor.setEnabled":
+        return this.namespaces.setCursorEnabled(params[0] as boolean);
+      case "cursor.setMotion":
+        return this.namespaces.setCursorMotion(
+          asOptions<CursorMotionOptions>(params[0]),
+        );
+      case "cursor.setTheme":
+        return this.namespaces.setCursorTheme(
+          String(params[0] ?? ""),
+          asOptions<CursorThemeOptions>(params[1]),
+        );
+      case "cursor.setBadge":
+        return this.namespaces.setCursorBadge(params[0] as boolean);
+      case "sessions.start":
+        return this.namespaces.startSession(
+          asOptions<StartSessionOptions>(params[0]),
+        );
+      case "sessions.current":
+        return this.namespaces.getSession(
+          typeof params[0] === "string" ? params[0] : undefined,
+        );
+      case "sessions.list":
+        return this.namespaces.listSessions(
+          asOptions<ListSessionsOptions>(params[0]),
+        );
+      case "driver.list":
+        return this.namespaces.listDriverTools();
+      case "driver.describe":
+        return this.namespaces.describeDriverTool(String(params[0] ?? ""));
+      case "driver.call":
+        return this.namespaces.callDriverTool(
+          String(params[0] ?? ""),
+          asOptions<Record<string, unknown>>(params[1]),
+          asOptions<DriverCallOptions>(params[2]),
         );
       default:
         throw new Error(`RPC method "${method}" is not implemented yet.`);

@@ -125,6 +125,15 @@ await tab.waitFor("Result: 테스트", { timeoutMs: 5000 });
 - `await cua.clipboard.read({ includeText? })` — Lists clipboard types (`includeText` defaults to `false` for privacy).
 - `await cua.clipboard.write({ text | imagePath | filePath })` — Sets the system clipboard with exactly one payload.
 
+## System, Recording, Cursor, Sessions & Dynamic Bridge
+
+- `cua.system.*`: `checkPermissions({ prompt?, probeDirectCapture? })`, `healthReport({ include?, skip? })`, `getConfig()`, `setConfig(patch)`, `getGuide(topic?)`, `checkForUpdate()`, `installExtension(name, { confirm? })`
+- `cua.recording.*`: `start({ outputDir, includeAccessibilityTree?, recordVideo?, redactValues?, stateTimeoutMs? })`, `stop()`, `state()`
+- `cua.cursor.*`: `getState()`, `setEnabled(bool)`, `setMotion(opts)`, `setTheme(themeId, { reducedMotion? })`, `setBadge(bool)`
+- `cua.sessions.*`: `start(opts?)`, `current(sessionLabel?)`, `list({ cursor?, limit? })`
+- `cua.driver.*`: `list()`, `describe(toolName)`, `call(toolName, args?, { emit? })` — Universal escape hatch for any tool exposed by the connected `cua-driver` (including future releases), with automatic `session` injection, cell call limits, metrics, and MCP image/text output caps.
+- Handle-bound escape hatches: `app.driverCall(toolName, args?, opts?)` (auto-injects `pid`/`window_id` and rejects closed windows) and `tab.driverCall(toolName, args?, opts?)` (auto-injects `target_id`/`tab_id` and rejects closed tabs).
+
 ## Rules & Recovery
 
 - **Background first.** All input actions default to `background` delivery without stealing focus. Pass `{ foreground: true }` only when explicitly needed and allowed.

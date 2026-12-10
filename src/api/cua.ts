@@ -524,6 +524,140 @@ export interface ClipboardApi {
   write(payload: ClipboardWritePayload): Promise<ClipboardWriteResult>;
 }
 
+export interface NamespaceResult {
+  readonly ok: boolean;
+  readonly text?: string;
+  readonly data?: Readonly<Record<string, unknown>>;
+}
+
+export interface GuideResult {
+  readonly topic?: string;
+  readonly text: string;
+  readonly topics?: readonly string[];
+  readonly data?: Readonly<Record<string, unknown>>;
+}
+
+export interface CheckPermissionsOptions {
+  readonly prompt?: boolean;
+  readonly probeDirectCapture?: boolean;
+}
+
+export interface HealthReportOptions {
+  readonly include?: readonly string[];
+  readonly skip?: readonly string[];
+}
+
+export interface InstallExtensionOptions {
+  readonly confirm?: boolean;
+}
+
+export interface StartRecordingOptions {
+  readonly outputDir: string;
+  readonly includeAccessibilityTree?: boolean;
+  readonly recordVideo?: boolean;
+  readonly redactValues?: readonly string[];
+  readonly stateTimeoutMs?: number;
+}
+
+export interface CursorMotionOptions {
+  readonly style?: string;
+  readonly timing?: string;
+  readonly effects?: Readonly<Record<string, unknown>>;
+  readonly arcFlow?: number;
+  readonly arcSize?: number;
+  readonly dwellAfterClickMs?: number;
+  readonly endHandle?: number;
+  readonly glideDurationMs?: number;
+  readonly idleHideMs?: number;
+  readonly spring?: number;
+  readonly startHandle?: number;
+  readonly turnRadius?: number;
+  readonly [key: string]: unknown;
+}
+
+export interface CursorThemeOptions {
+  readonly reducedMotion?: "auto" | "on" | "off";
+}
+
+export interface StartSessionOptions {
+  readonly session?: string;
+  readonly captureScope?: "auto" | "window" | "desktop";
+  readonly cursorBadge?: Readonly<Record<string, unknown>>;
+  readonly cursorMotion?: CursorMotionOptions;
+  readonly cursorTheme?: Readonly<Record<string, unknown>>;
+}
+
+export interface ListSessionsOptions {
+  readonly cursor?: string;
+  readonly limit?: number;
+}
+
+export interface DriverToolSummary {
+  readonly name: string;
+  readonly description?: string;
+}
+
+export interface DriverToolDescription extends DriverToolSummary {
+  readonly inputSchema?: Readonly<Record<string, unknown>>;
+}
+
+export interface DriverCallOptions extends ObservationOptions {}
+
+export interface DriverCallResult {
+  readonly toolName: string;
+  readonly ok: boolean;
+  readonly isError: boolean;
+  readonly text?: string;
+  readonly structuredContent?: Readonly<Record<string, unknown>>;
+  readonly imageCount: number;
+}
+
+export interface SystemApi {
+  checkPermissions(options?: CheckPermissionsOptions): Promise<NamespaceResult>;
+  healthReport(options?: HealthReportOptions): Promise<NamespaceResult>;
+  getConfig(): Promise<NamespaceResult>;
+  setConfig(patch: Readonly<Record<string, unknown>>): Promise<NamespaceResult>;
+  getGuide(topic?: string): Promise<GuideResult>;
+  checkForUpdate(): Promise<NamespaceResult>;
+  installExtension(
+    name: string,
+    options?: InstallExtensionOptions,
+  ): Promise<NamespaceResult>;
+}
+
+export interface RecordingApi {
+  start(options: StartRecordingOptions): Promise<NamespaceResult>;
+  stop(): Promise<NamespaceResult>;
+  state(): Promise<NamespaceResult>;
+}
+
+export interface CursorApi {
+  getState(): Promise<NamespaceResult>;
+  setEnabled(enabled: boolean): Promise<NamespaceResult>;
+  setMotion(options: CursorMotionOptions): Promise<NamespaceResult>;
+  setTheme(
+    themeId: string,
+    options?: CursorThemeOptions,
+  ): Promise<NamespaceResult>;
+  setBadge(showSessionLabel: boolean): Promise<NamespaceResult>;
+}
+
+export interface SessionsApi {
+  start(options?: StartSessionOptions): Promise<NamespaceResult>;
+  current(sessionLabel?: string): Promise<NamespaceResult>;
+  list(options?: ListSessionsOptions): Promise<NamespaceResult>;
+}
+
+export interface DriverDynamicApi {
+  list(): Promise<readonly DriverToolSummary[]>;
+  describe(toolName: string): Promise<DriverToolDescription>;
+  call(
+    toolName: string,
+    args?: Readonly<Record<string, unknown>>,
+    options?: DriverCallOptions,
+  ): Promise<DriverCallResult>;
+}
+
 export interface ReadPageOptions extends ObservationOptions {
   readonly action: "get_text" | "query_dom";
   readonly cssSelector?: string;
@@ -859,6 +993,11 @@ export interface AppHandle {
     region: ZoomRegion,
     options?: ObservationOptions,
   ): Promise<ZoomResult>;
+  driverCall(
+    toolName: string,
+    args?: Readonly<Record<string, unknown>>,
+    options?: DriverCallOptions,
+  ): Promise<DriverCallResult>;
 }
 
 export interface TabHandle {
@@ -926,6 +1065,11 @@ export interface TabHandle {
     options?: TabPointerOptions,
   ): Promise<TabActionResult>;
   setMotionPolicy(mode: TabMotionPolicyMode): Promise<TabActionResult>;
+  driverCall(
+    toolName: string,
+    args?: Readonly<Record<string, unknown>>,
+    options?: DriverCallOptions,
+  ): Promise<DriverCallResult>;
 }
 
 export interface BrowserHandle {
@@ -969,6 +1113,11 @@ export interface CuaApi {
   readonly desktop: DesktopApi;
   readonly displays: DisplaysApi;
   readonly clipboard: ClipboardApi;
+  readonly system: SystemApi;
+  readonly recording: RecordingApi;
+  readonly cursor: CursorApi;
+  readonly sessions: SessionsApi;
+  readonly driver: DriverDynamicApi;
 }
 
 export type WorkerRpcInvoker = (
@@ -1182,6 +1331,14 @@ function createAppHandle(
       markIfObserved(
         await rpc("app.zoom", [handleId, region, options ?? {}]),
       ) as ZoomResult,
+    driverCall: async (
+      toolName: string,
+      args?: Readonly<Record<string, unknown>>,
+      options?: DriverCallOptions,
+    ) =>
+      markIfObserved(
+        await rpc("app.driverCall", [handleId, toolName, args ?? {}, options ?? {}]),
+      ) as DriverCallResult,
   };
 
   if (markObserved) {
@@ -1344,6 +1501,14 @@ function createTabHandle(
       ]) as Promise<TabActionResult>,
     setMotionPolicy: (mode: TabMotionPolicyMode) =>
       rpc("tab.setMotionPolicy", [handleId, mode]) as Promise<TabActionResult>,
+    driverCall: async (
+      toolName: string,
+      args?: Readonly<Record<string, unknown>>,
+      options?: DriverCallOptions,
+    ) =>
+      markIfObserved(
+        await rpc("tab.driverCall", [handleId, toolName, args ?? {}, options ?? {}]),
+      ) as DriverCallResult,
   };
 
   if (markObserved) {
@@ -1561,6 +1726,65 @@ export function createCuaApi(rpc: WorkerRpcInvoker): CuaApi {
       write: async (payload: ClipboardWritePayload) =>
         (await rpc("clipboard.write", [payload])) as ClipboardWriteResult,
     }),
+    system: Object.freeze({
+      checkPermissions: async (options?: CheckPermissionsOptions) =>
+        (await rpc("system.checkPermissions", [options ?? {}])) as NamespaceResult,
+      healthReport: async (options?: HealthReportOptions) =>
+        (await rpc("system.healthReport", [options ?? {}])) as NamespaceResult,
+      getConfig: async () =>
+        (await rpc("system.getConfig", [])) as NamespaceResult,
+      setConfig: async (patch: Readonly<Record<string, unknown>>) =>
+        (await rpc("system.setConfig", [patch])) as NamespaceResult,
+      getGuide: async (topic?: string) =>
+        (await rpc("system.getGuide", [topic])) as GuideResult,
+      checkForUpdate: async () =>
+        (await rpc("system.checkForUpdate", [])) as NamespaceResult,
+      installExtension: async (name: string, options?: InstallExtensionOptions) =>
+        (await rpc("system.installExtension", [
+          name,
+          options ?? {},
+        ])) as NamespaceResult,
+    }),
+    recording: Object.freeze({
+      start: async (options: StartRecordingOptions) =>
+        (await rpc("recording.start", [options])) as NamespaceResult,
+      stop: async () => (await rpc("recording.stop", [])) as NamespaceResult,
+      state: async () => (await rpc("recording.state", [])) as NamespaceResult,
+    }),
+    cursor: Object.freeze({
+      getState: async () =>
+        (await rpc("cursor.getState", [])) as NamespaceResult,
+      setEnabled: async (enabled: boolean) =>
+        (await rpc("cursor.setEnabled", [enabled])) as NamespaceResult,
+      setMotion: async (options: CursorMotionOptions) =>
+        (await rpc("cursor.setMotion", [options])) as NamespaceResult,
+      setTheme: async (themeId: string, options?: CursorThemeOptions) =>
+        (await rpc("cursor.setTheme", [themeId, options ?? {}])) as NamespaceResult,
+      setBadge: async (showSessionLabel: boolean) =>
+        (await rpc("cursor.setBadge", [showSessionLabel])) as NamespaceResult,
+    }),
+    sessions: Object.freeze({
+      start: async (options?: StartSessionOptions) =>
+        (await rpc("sessions.start", [options ?? {}])) as NamespaceResult,
+      current: async (sessionLabel?: string) =>
+        (await rpc("sessions.current", [sessionLabel])) as NamespaceResult,
+      list: async (options?: ListSessionsOptions) =>
+        (await rpc("sessions.list", [options ?? {}])) as NamespaceResult,
+    }),
+    driver: Object.freeze({
+      list: async () =>
+        (await rpc("driver.list", [])) as readonly DriverToolSummary[],
+      describe: async (toolName: string) =>
+        (await rpc("driver.describe", [toolName])) as DriverToolDescription,
+      call: async (
+        toolName: string,
+        args?: Readonly<Record<string, unknown>>,
+        options?: DriverCallOptions,
+      ) =>
+        markIfObserved(
+          await rpc("driver.call", [toolName, args ?? {}, options ?? {}]),
+        ) as DriverCallResult,
+    }),
   });
 }
 
@@ -1662,6 +1886,42 @@ export function formatHelpGuide(
   if (hasToolGlobal("clipboard_read") || hasToolGlobal("clipboard_write")) {
     lines.push("- Clipboard: cua.clipboard.read({ includeText? }), cua.clipboard.write({ text | imagePath | filePath })");
   }
+  const systemTools = [
+    "check_permissions",
+    "health_report",
+    "get_config",
+    "set_config",
+    "get_guide",
+    "check_for_update",
+    "install_extension",
+  ];
+  if (systemTools.some((t) => hasToolGlobal(t))) {
+    lines.push(
+      "- System: cua.system.checkPermissions/healthReport/getConfig/setConfig/getGuide/checkForUpdate/installExtension",
+    );
+  }
+  if (
+    hasToolGlobal("start_recording") ||
+    hasToolGlobal("stop_recording") ||
+    hasToolGlobal("get_recording_state")
+  ) {
+    lines.push("- Recording: cua.recording.start(opts), cua.recording.stop(), cua.recording.state()");
+  }
+  if (hasToolGlobal("get_agent_cursor_state") || hasToolGlobal("set_agent_cursor_enabled")) {
+    lines.push(
+      "- Cursor: cua.cursor.getState/setEnabled/setMotion/setTheme/setBadge",
+    );
+  }
+  if (
+    hasToolGlobal("start_session") ||
+    hasToolGlobal("get_session") ||
+    hasToolGlobal("list_sessions")
+  ) {
+    lines.push("- Sessions: cua.sessions.start(opts?), cua.sessions.current(), cua.sessions.list(opts?)");
+  }
+  lines.push(
+    "- Dynamic driver bridge: cua.driver.list(), cua.driver.describe(tool), cua.driver.call(tool, args?, opts?), app.driverCall(...), tab.driverCall(...)",
+  );
 
   lines.push(
     "- Observation output: observations emit to cell output by default; pass { emit: false } to keep only the return value.",

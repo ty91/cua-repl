@@ -1,10 +1,13 @@
 export interface DriverToolInfo {
   readonly name: string;
   readonly description?: string;
+  readonly inputSchema?: Readonly<Record<string, unknown>>;
 }
 
 export interface DriverCapabilities {
   readonly availableTools: ReadonlySet<string>;
+  readonly tools: readonly DriverToolInfo[];
+  readonly toolsByName: ReadonlyMap<string, DriverToolInfo>;
   readonly discovery: boolean;
   readonly nativeApps: boolean;
   readonly launchApp: boolean;
@@ -45,6 +48,10 @@ export function detectDriverCapabilities(
   tools: readonly DriverToolInfo[],
 ): DriverCapabilities {
   const availableTools = new Set(tools.map((tool) => tool.name));
+  const toolsByName = new Map<string, DriverToolInfo>();
+  for (const tool of tools) {
+    toolsByName.set(tool.name, tool);
+  }
   const missingDiscovery = missingFrom(availableTools, DISCOVERY_TOOLS);
   const missingNative = missingFrom(availableTools, NATIVE_APP_TOOLS);
   const missingBrowser = missingFrom(availableTools, BROWSER_TAB_TOOLS);
@@ -100,6 +107,8 @@ export function detectDriverCapabilities(
 
   return {
     availableTools,
+    tools: [...tools],
+    toolsByName,
     discovery: missingDiscovery.length === 0,
     nativeApps: missingNative.length === 0,
     launchApp: missingLaunch.length === 0,
