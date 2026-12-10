@@ -151,7 +151,17 @@ export type WaitForPredicate = (
   state: AXStateResult,
 ) => boolean | Promise<boolean>;
 
+export interface LaunchAppTarget {
+  readonly bundleId?: string;
+  readonly name?: string;
+}
+
 export interface LaunchAppOptions {
+  readonly bundleId?: string;
+  readonly name?: string;
+  readonly urls?: readonly string[];
+  readonly additionalArguments?: readonly string[];
+  readonly webkitInspectorPort?: number;
   readonly newInstance?: boolean;
   readonly timeoutMs?: number;
 }
@@ -162,10 +172,28 @@ export interface CoordinateTarget {
   readonly y: number;
 }
 
+export interface ZoomCoordinateTarget {
+  readonly fromZoom: true;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface RelativePointTarget {
+  readonly x: number;
+  readonly y: number;
+}
+
+export type AppElementRefTarget = number | { readonly ref: number };
+
 export type AppClickTarget =
-  | number
-  | { readonly ref: number }
-  | CoordinateTarget;
+  | AppElementRefTarget
+  | CoordinateTarget
+  | ZoomCoordinateTarget;
+
+export type AppDragEndpoint =
+  | CoordinateTarget
+  | ZoomCoordinateTarget
+  | RelativePointTarget;
 
 export interface AppClickOptions {
   readonly button?: "left" | "right" | "middle";
@@ -173,15 +201,118 @@ export interface AppClickOptions {
   readonly count?: number;
   readonly modifiers?: readonly string[];
   readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+  readonly debugImageOut?: string;
 }
 
 export interface InputActionOptions {
   readonly ref?: number;
+  readonly coordinate?: CoordinateTarget | ZoomCoordinateTarget;
+  readonly foreground?: boolean;
+  readonly delayMs?: number;
+  readonly lockedInput?: boolean;
+  readonly literal?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface PressKeyOptions {
+  readonly ref?: number;
+  readonly coordinate?: CoordinateTarget;
+  readonly modifiers?: readonly string[];
+  readonly foreground?: boolean;
+  readonly lockedInput?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface SetValueOptions {
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface InvokeMenuOptions {
   readonly foreground?: boolean;
 }
 
-export interface PressKeyOptions extends InputActionOptions {
+export interface AppScrollOptions {
+  readonly direction: "up" | "down" | "left" | "right";
+  readonly amount?: number;
+  readonly by?: "line" | "page";
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface AppDragOptions {
+  readonly button?: "left" | "right" | "middle";
+  readonly durationMs?: number;
+  readonly steps?: number;
   readonly modifiers?: readonly string[];
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface AppDoubleClickOptions {
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface AppRightClickOptions {
+  readonly modifiers?: readonly string[];
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface AppHotkeyOptions {
+  readonly ref?: number;
+  readonly coordinate?: CoordinateTarget;
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface VerifyStateElementSelector {
+  readonly role?: string;
+  readonly labelContains?: string;
+  readonly label_contains?: string;
+}
+
+export interface VerifyStateElementPredicate {
+  readonly selector: VerifyStateElementSelector;
+  readonly exists?: boolean;
+  readonly enabled?: boolean;
+  readonly selected?: boolean;
+  readonly valueEquals?: string;
+  readonly value_equals?: string;
+}
+
+export interface VerifyStateWindowBoundsExpectation extends WindowBounds {
+  readonly tolerancePx?: number;
+  readonly tolerance_px?: number;
+}
+
+export interface VerifyStateWindowPredicate {
+  readonly exists?: boolean;
+  readonly bounds?: VerifyStateWindowBoundsExpectation;
+}
+
+export interface VerifyStatePredicate {
+  readonly element?: VerifyStateElementPredicate;
+  readonly window?: VerifyStateWindowPredicate;
+}
+
+export interface VerifyStateOptions extends ObservationOptions {
+  readonly stableSamples?: number;
+  readonly timeoutMs?: number;
+  readonly includeScreenshot?: boolean;
+}
+
+export interface VerifyStateResult {
+  readonly status: "satisfied" | "unsatisfied" | "unknown";
+  readonly satisfied: boolean;
+  readonly windowId: number;
+  readonly pid: number;
+  readonly appName: string;
+  readonly predicates: readonly Readonly<Record<string, unknown>>[];
+  readonly screenshot: ScreenshotResult | null;
+  readonly message?: string;
+  readonly raw?: Readonly<Record<string, unknown>>;
 }
 
 export interface NativeActionResult {
@@ -195,6 +326,7 @@ export interface NativeActionResult {
   readonly target: Record<string, unknown>;
   readonly message?: string;
   readonly nextObservation?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
 }
 
 export interface AppTarget {
@@ -398,6 +530,14 @@ export interface AppHandle {
     target: AppClickTarget,
     options?: AppClickOptions,
   ): Promise<NativeActionResult>;
+  doubleClick(
+    target: AppClickTarget,
+    options?: AppDoubleClickOptions,
+  ): Promise<NativeActionResult>;
+  rightClick(
+    target: AppClickTarget,
+    options?: AppRightClickOptions,
+  ): Promise<NativeActionResult>;
   typeText(
     text: string,
     options?: InputActionOptions,
@@ -406,6 +546,36 @@ export interface AppHandle {
     key: string,
     options?: PressKeyOptions,
   ): Promise<NativeActionResult>;
+  hotkey(
+    keys: readonly string[],
+    options?: AppHotkeyOptions,
+  ): Promise<NativeActionResult>;
+  setValue(
+    target: AppElementRefTarget,
+    value: string,
+    options?: SetValueOptions,
+  ): Promise<NativeActionResult>;
+  invokeMenu(
+    path: readonly string[],
+    options?: InvokeMenuOptions,
+  ): Promise<NativeActionResult>;
+  scroll(options: AppScrollOptions): Promise<NativeActionResult>;
+  scroll(
+    target: AppClickTarget | null | undefined,
+    options: AppScrollOptions,
+  ): Promise<NativeActionResult>;
+  drag(
+    from: CoordinateTarget | ZoomCoordinateTarget,
+    to: AppDragEndpoint,
+    options?: AppDragOptions,
+  ): Promise<NativeActionResult>;
+  bringToFront(): Promise<NativeActionResult>;
+  setFrame(frame: WindowBounds): Promise<NativeActionResult>;
+  kill(): Promise<NativeActionResult>;
+  verifyState(
+    expect: readonly VerifyStatePredicate[],
+    options?: VerifyStateOptions,
+  ): Promise<VerifyStateResult>;
 }
 
 export interface TabHandle {
@@ -461,7 +631,10 @@ export interface CuaApi {
   listApps(options?: ListAppsOptions): Promise<readonly AppInfo[]>;
   listWindows(options?: ListWindowsOptions): Promise<readonly WindowInfo[]>;
   getApp(target: string | AppTarget): Promise<AppHandle | AmbiguousAppResult>;
-  launch(bundleId: string, options?: LaunchAppOptions): Promise<AppHandle>;
+  launch(
+    target: string | LaunchAppTarget,
+    options?: LaunchAppOptions,
+  ): Promise<AppHandle>;
   getBrowser(
     target: string | BrowserTarget,
   ): Promise<BrowserHandle | AmbiguousAppResult | BrowserNeedsPrepareResult>;
@@ -591,10 +764,81 @@ function createAppHandle(
       ) as AXAndScreenshotResult,
     click: (target: AppClickTarget, options?: AppClickOptions) =>
       rpc("app.click", [handleId, target, options ?? {}]) as Promise<NativeActionResult>,
+    doubleClick: (target: AppClickTarget, options?: AppDoubleClickOptions) =>
+      rpc("app.doubleClick", [
+        handleId,
+        target,
+        options ?? {},
+      ]) as Promise<NativeActionResult>,
+    rightClick: (target: AppClickTarget, options?: AppRightClickOptions) =>
+      rpc("app.rightClick", [
+        handleId,
+        target,
+        options ?? {},
+      ]) as Promise<NativeActionResult>,
     typeText: (text: string, options?: InputActionOptions) =>
       rpc("app.typeText", [handleId, text, options ?? {}]) as Promise<NativeActionResult>,
     pressKey: (key: string, options?: PressKeyOptions) =>
       rpc("app.pressKey", [handleId, key, options ?? {}]) as Promise<NativeActionResult>,
+    hotkey: (keys: readonly string[], options?: AppHotkeyOptions) =>
+      rpc("app.hotkey", [handleId, keys, options ?? {}]) as Promise<NativeActionResult>,
+    setValue: (
+      target: AppElementRefTarget,
+      value: string,
+      options?: SetValueOptions,
+    ) =>
+      rpc("app.setValue", [
+        handleId,
+        target,
+        value,
+        options ?? {},
+      ]) as Promise<NativeActionResult>,
+    invokeMenu: (path: readonly string[], options?: InvokeMenuOptions) =>
+      rpc("app.invokeMenu", [
+        handleId,
+        path,
+        options ?? {},
+      ]) as Promise<NativeActionResult>,
+    scroll: (
+      targetOrOptions: AppClickTarget | AppScrollOptions | null | undefined,
+      maybeOptions?: AppScrollOptions,
+    ) => {
+      if (maybeOptions !== undefined) {
+        return rpc("app.scroll", [
+          handleId,
+          targetOrOptions,
+          maybeOptions,
+        ]) as Promise<NativeActionResult>;
+      }
+      return rpc("app.scroll", [
+        handleId,
+        null,
+        targetOrOptions ?? {},
+      ]) as Promise<NativeActionResult>;
+    },
+    drag: (
+      from: CoordinateTarget | ZoomCoordinateTarget,
+      to: AppDragEndpoint,
+      options?: AppDragOptions,
+    ) =>
+      rpc("app.drag", [
+        handleId,
+        from,
+        to,
+        options ?? {},
+      ]) as Promise<NativeActionResult>,
+    bringToFront: () =>
+      rpc("app.bringToFront", [handleId]) as Promise<NativeActionResult>,
+    setFrame: (frame: WindowBounds) =>
+      rpc("app.setFrame", [handleId, frame]) as Promise<NativeActionResult>,
+    kill: () => rpc("app.kill", [handleId]) as Promise<NativeActionResult>,
+    verifyState: async (
+      expect: readonly VerifyStatePredicate[],
+      options?: VerifyStateOptions,
+    ) =>
+      markIfObserved(
+        await rpc("app.verifyState", [handleId, expect, options ?? {}]),
+      ) as VerifyStateResult,
   };
 
   if (markObserved) {
@@ -845,8 +1089,14 @@ export function createCuaApi(rpc: WorkerRpcInvoker): CuaApi {
       hydrateHandle(rpc, await rpc("cua.getApp", [target])) as
         | AppHandle
         | AmbiguousAppResult,
-    launch: async (bundleId: string, options?: LaunchAppOptions) =>
-      hydrateHandle(rpc, await rpc("cua.launch", [bundleId, options ?? {}])) as AppHandle,
+    launch: async (
+      target: string | LaunchAppTarget,
+      options?: LaunchAppOptions,
+    ) =>
+      hydrateHandle(
+        rpc,
+        await rpc("cua.launch", [target, options ?? {}]),
+      ) as AppHandle,
     getBrowser: async (target: string | BrowserTarget) =>
       hydrateHandle(rpc, await rpc("cua.getBrowser", [target])) as
         | BrowserHandle
@@ -880,7 +1130,7 @@ export function formatHelpGuide(
   }
   if (!capabilities || capabilities.nativeApps) {
     const launchPart =
-      !capabilities || capabilities.launchApp ? ", cua.launch(bundleId, opts?)" : "";
+      !capabilities || capabilities.launchApp ? ", cua.launch(target, opts?)" : "";
     lines.push(`- Native apps: cua.getApp(target)${launchPart}`);
     const screenshotPart =
       !capabilities || capabilities.screenshots
@@ -889,6 +1139,23 @@ export function formatHelpGuide(
     lines.push(
       `  app.getAXState(opts?), app.waitFor(cond, opts?)${screenshotPart}, app.click(target, opts?), app.typeText(text, opts?), app.pressKey(key, opts?)`,
     );
+    const hasTool = (name: string) =>
+      !capabilities || capabilities.availableTools.has(name);
+    const extendedNative: string[] = [];
+    if (hasTool("double_click")) extendedNative.push("app.doubleClick(target, opts?)");
+    if (hasTool("right_click")) extendedNative.push("app.rightClick(target, opts?)");
+    if (hasTool("hotkey")) extendedNative.push("app.hotkey(keys, opts?)");
+    if (hasTool("set_value")) extendedNative.push("app.setValue(ref, value, opts?)");
+    if (hasTool("invoke_menu")) extendedNative.push("app.invokeMenu(path, opts?)");
+    if (hasTool("scroll")) extendedNative.push("app.scroll(target?, opts)");
+    if (hasTool("drag")) extendedNative.push("app.drag(from, to, opts?)");
+    if (hasTool("bring_to_front")) extendedNative.push("app.bringToFront()");
+    if (hasTool("set_window_frame")) extendedNative.push("app.setFrame(frame)");
+    if (hasTool("kill_app")) extendedNative.push("app.kill()");
+    if (hasTool("verify_state")) extendedNative.push("app.verifyState(expect, opts?)");
+    if (extendedNative.length > 0) {
+      lines.push(`  ${extendedNative.join(", ")}`);
+    }
   }
   if (!capabilities || capabilities.browserTabs) {
     const preparePart =

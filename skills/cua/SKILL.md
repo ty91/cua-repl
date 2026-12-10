@@ -29,16 +29,24 @@ Call `await cua.help()` inside a cell whenever you want to re-check live driver 
 - `await cua.listApps({ runningOnly? })` — Running and installed macOS apps.
 - `await cua.listWindows({ app?, pid?, onScreenOnly? })` — Window IDs, PIDs, titles, bounds, and Space flags (`window_sharing_indicator` omitted).
 - `await cua.getApp(target)` — Select by app name, bundle ID, or `{ name?, bundleId?, pid?, windowId? }`. Returns `AppHandle` (and emits initial AX state) when unique, or `{ status: "ambiguous", candidates }` when multiple windows match.
-- `await cua.launch(bundleId, { newInstance?, timeoutMs? })` — Launch a permitted app in the background and return its `AppHandle` once a window is ready.
+- `await cua.launch(target, { bundleId?, name?, urls?, additionalArguments?, webkitInspectorPort?, newInstance?, timeoutMs? })` — Launch a permitted app in the background by bundle ID, display name, or `.app` path and return its `AppHandle` once a window is ready.
 
 ### Observation & Actions
 
 - `await app.getAXState({ query?, full?, maxElements?, maxDepth?, timeoutMs?, emit? })` — Returns `{ elements, observations, diff, focusedRef, snapshotId, truncated }`. Within the same `query` scope, emits diffs (`+`, `~`, `-`) by default; pass `full: true` for a full re-read.
 - `await app.waitFor(condition, { timeoutMs?, intervalMs?, query?, full?, emit? })` — Poll until `condition` matches: a substring, a declarative object `{ text?, role?, label?, value?, enabled?, focused?, ref? }`, or a JS predicate `(state) => boolean`.
 - `await app.getScreenshot({ maxDimension?, emit? })` / `await app.getAXStateAndScreenshot(opts?)` — Emits an MCP PNG image and returns `{ captureId, width, height, scale, windowBounds }`.
-- `await app.click(ref | { ref } | { captureId, x, y }, { button?, action?, count?, modifiers?, foreground? })`
-- `await app.typeText(text, { ref?, foreground? })` — Inserts Unicode text (including Korean) literally. Do not pass key names here; use `pressKey`.
-- `await app.pressKey(key, { ref?, modifiers?, foreground? })` — Sends keys such as `"return"`, `"tab"`, `"escape"`, `"delete"`, arrows, or modified shortcuts (`modifiers: ["cmd"]`).
+- `await app.click(ref | { ref } | { captureId, x, y } | { fromZoom: true, x, y }, { button?, action?, count?, modifiers?, foreground?, postActionWait?, debugImageOut? })`
+- `await app.doubleClick(ref | { ref } | { captureId, x, y }, { foreground?, postActionWait? })` · `await app.rightClick(ref | { ref } | { captureId, x, y }, { modifiers?, foreground?, postActionWait? })`
+- `await app.typeText(text, { ref?, coordinate?, foreground?, delayMs?, lockedInput?, literal?, postActionWait? })` — Inserts Unicode text (including Korean) literally. Do not pass key names here; use `pressKey`.
+- `await app.pressKey(key, { ref?, coordinate?, modifiers?, foreground?, lockedInput?, postActionWait? })` — Sends keys such as `"return"`, `"tab"`, `"escape"`, `"delete"`, arrows, or modified shortcuts (`modifiers: ["cmd"]`).
+- `await app.hotkey(keys, { ref?, coordinate?, foreground?, postActionWait? })` — Sends key chords such as `["cmd", "c"]` or `["cmd", "s"]`.
+- `await app.setValue(ref | { ref }, value, { postActionWait? })` — Sets popup/dropdown items, single-line native text fields, sliders/steppers, Calc cells, or Finder filenames via AX/scripting without stealing focus.
+- `await app.invokeMenu(path, { foreground? })` — Invokes a native menu path such as `["File", "Save As..."]` via accessibility APIs.
+- `await app.scroll([target,] { direction, amount?, by?, foreground?, postActionWait? })` — Scrolls the focused scroller (keystrokes) or a targeted `ref` / `{ captureId, x, y }` (wheel).
+- `await app.drag(from, to, { button?, durationMs?, steps?, modifiers?, foreground?, postActionWait? })` — Drags between window capture (or zoom) coordinates.
+- `await app.bringToFront()` · `await app.setFrame({ x, y, width, height })` · `await app.kill()` — Explicitly activate, move/resize (invalidates prior screenshots), or terminate the app process (closes the handle).
+- `await app.verifyState(expect, { stableSamples?, timeoutMs?, includeScreenshot?, emit? })` — Deterministically evaluates 1-8 window/element predicates (`satisfied` / `unsatisfied` / `unknown`; `unknown` never implies `satisfied: true`).
 
 ```js
 // Cell 1: acquire handle + initial AX state

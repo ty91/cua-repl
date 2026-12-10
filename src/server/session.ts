@@ -2,11 +2,21 @@ import {
   formatHelpGuide,
   type AppClickOptions,
   type AppClickTarget,
+  type AppDoubleClickOptions,
+  type AppDragEndpoint,
+  type AppDragOptions,
+  type AppElementRefTarget,
+  type AppHotkeyOptions,
+  type AppRightClickOptions,
+  type AppScrollOptions,
   type AppTarget,
   type AXStateOptions,
   type BrowserTarget,
+  type CoordinateTarget,
   type InputActionOptions,
+  type InvokeMenuOptions,
   type LaunchAppOptions,
+  type LaunchAppTarget,
   type ListAppsOptions,
   type ListWindowsOptions,
   type ObservationOptions,
@@ -14,6 +24,7 @@ import {
   type PrepareBrowserOptions,
   type PressKeyOptions,
   type ScreenshotOptions,
+  type SetValueOptions,
   type TabClickOptions,
   type TabClickTarget,
   type TabCondition,
@@ -25,7 +36,11 @@ import {
   type TabTarget,
   type TabTypeOptions,
   type TabWaitForOptions,
+  type VerifyStateOptions,
+  type VerifyStatePredicate,
   type WaitForOptions,
+  type WindowBounds,
+  type ZoomCoordinateTarget,
 } from "../api/cua.ts";
 import { BrowserManager } from "../driver/browser.ts";
 import { CuaDriverClient, type DriverBridge } from "../driver/client.ts";
@@ -155,7 +170,7 @@ export class ReplSession {
         return this.nativeApps.getApp(params[0] as string | AppTarget);
       case "cua.launch":
         return this.nativeApps.launch(
-          String(params[0] ?? ""),
+          params[0] as string | LaunchAppTarget,
           asOptions<LaunchAppOptions>(params[1]),
         );
       case "app.getAXState":
@@ -190,6 +205,18 @@ export class ReplSession {
           params[1] as AppClickTarget,
           asOptions<AppClickOptions>(params[2]),
         );
+      case "app.doubleClick":
+        return this.nativeApps.doubleClick(
+          asHandleId(params[0]),
+          params[1] as AppClickTarget,
+          asOptions<AppDoubleClickOptions>(params[2]),
+        );
+      case "app.rightClick":
+        return this.nativeApps.rightClick(
+          asHandleId(params[0]),
+          params[1] as AppClickTarget,
+          asOptions<AppRightClickOptions>(params[2]),
+        );
       case "app.typeText":
         return this.nativeApps.typeText(
           asHandleId(params[0]),
@@ -201,6 +228,53 @@ export class ReplSession {
           asHandleId(params[0]),
           String(params[1] ?? ""),
           asOptions<PressKeyOptions>(params[2]),
+        );
+      case "app.hotkey":
+        return this.nativeApps.hotkey(
+          asHandleId(params[0]),
+          params[1] as readonly string[],
+          asOptions<AppHotkeyOptions>(params[2]),
+        );
+      case "app.setValue":
+        return this.nativeApps.setValue(
+          asHandleId(params[0]),
+          params[1] as AppElementRefTarget,
+          String(params[2] ?? ""),
+          asOptions<SetValueOptions>(params[3]),
+        );
+      case "app.invokeMenu":
+        return this.nativeApps.invokeMenu(
+          asHandleId(params[0]),
+          params[1] as readonly string[],
+          asOptions<InvokeMenuOptions>(params[2]),
+        );
+      case "app.scroll":
+        return this.nativeApps.scroll(
+          asHandleId(params[0]),
+          params[1] as AppClickTarget | null | undefined,
+          asOptions<AppScrollOptions>(params[2]),
+        );
+      case "app.drag":
+        return this.nativeApps.drag(
+          asHandleId(params[0]),
+          params[1] as CoordinateTarget | ZoomCoordinateTarget,
+          params[2] as AppDragEndpoint,
+          asOptions<AppDragOptions>(params[3]),
+        );
+      case "app.bringToFront":
+        return this.nativeApps.bringToFront(asHandleId(params[0]));
+      case "app.setFrame":
+        return this.nativeApps.setFrame(
+          asHandleId(params[0]),
+          params[1] as WindowBounds,
+        );
+      case "app.kill":
+        return this.nativeApps.kill(asHandleId(params[0]));
+      case "app.verifyState":
+        return this.nativeApps.verifyState(
+          asHandleId(params[0]),
+          params[1] as readonly VerifyStatePredicate[],
+          asOptions<VerifyStateOptions>(params[2]),
         );
       case "cua.getBrowser":
         return this.browsers.getBrowser(params[0] as string | BrowserTarget);

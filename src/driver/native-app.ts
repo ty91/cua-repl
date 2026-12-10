@@ -5,17 +5,32 @@ import type {
   AXStateOptions,
   AppClickOptions,
   AppClickTarget,
+  AppDoubleClickOptions,
+  AppDragEndpoint,
+  AppDragOptions,
+  AppElementRefTarget,
+  AppHotkeyOptions,
+  AppRightClickOptions,
+  AppScrollOptions,
   AppTarget,
+  CoordinateTarget,
   InputActionOptions,
+  InvokeMenuOptions,
   LaunchAppOptions,
+  LaunchAppTarget,
   NativeActionResult,
   ObservationOptions,
   PressKeyOptions,
   ScreenshotOptions,
   ScreenshotResult,
+  SetValueOptions,
+  VerifyStateOptions,
+  VerifyStatePredicate,
+  VerifyStateResult,
   WaitForOptions,
   WindowBounds,
   WindowInfo,
+  ZoomCoordinateTarget,
 } from "../api/cua.ts";
 import type { EmittedObservation } from "../worker/protocol.ts";
 import {
@@ -55,6 +70,7 @@ interface ManagedAppWindow {
   readonly bundleId?: string;
   readonly tracker: WindowAXTracker;
   latestState: AXStateResult | null;
+  activeZoom: boolean;
   closed: boolean;
   closedReason?: string;
 }
@@ -197,6 +213,202 @@ function normalizeTarget(target: string | AppTarget): AppTarget {
   return target;
 }
 
+function looksLikeBundleId(value: string): boolean {
+  return (
+    value.includes(".") &&
+    !value.includes(" ") &&
+    !value.includes("/") &&
+    !value.endsWith(".app")
+  );
+}
+
+function extractRefTarget(target: unknown): number | null {
+  if (typeof target === "number" && Number.isInteger(target)) {
+    return target;
+  }
+  if (
+    typeof target === "object" &&
+    target !== null &&
+    "ref" in target &&
+    typeof (target as { readonly ref: unknown }).ref === "number"
+  ) {
+    return (target as { readonly ref: number }).ref;
+  }
+  return null;
+}
+
+function isCoordinateTarget(target: unknown): target is CoordinateTarget {
+  return (
+    typeof target === "object" &&
+    target !== null &&
+    "captureId" in target &&
+    typeof (target as { readonly captureId: unknown }).captureId === "string" &&
+    "x" in target &&
+    typeof (target as { readonly x: unknown }).x === "number" &&
+    "y" in target &&
+    typeof (target as { readonly y: unknown }).y === "number"
+  );
+}
+
+function isZoomCoordinateTarget(target: unknown): target is ZoomCoordinateTarget {
+  return (
+    typeof target === "object" &&
+    target !== null &&
+    (target as { readonly fromZoom?: unknown }).fromZoom === true &&
+    "x" in target &&
+    typeof (target as { readonly x: unknown }).x === "number" &&
+    "y" in target &&
+    typeof (target as { readonly y: unknown }).y === "number"
+  );
+}
+
+function isPointLike(
+  target: unknown,
+): target is { readonly x: number; readonly y: number } {
+  return (
+    typeof target === "object" &&
+    target !== null &&
+    "x" in target &&
+    typeof (target as { readonly x: unknown }).x === "number" &&
+    Number.isFinite((target as { readonly x: number }).x) &&
+    "y" in target &&
+    typeof (target as { readonly y: unknown }).y === "number" &&
+    Number.isFinite((target as { readonly y: number }).y)
+  );
+}
+
+function extractActionDetails(
+  structured: Record<string, unknown> | null | undefined,
+): Readonly<Record<string, unknown>> | undefined {
+  if (!structured) {
+    return undefined;
+  }
+  const omitted = new Set(["status", "effect", "message", "refusal", "code", "error_code"]);
+  const details: Record<string, unknown> = {};
+  let hasEntries = false;
+  for (const [key, value] of Object.entries(structured)) {
+    if (!omitted.has(key) && value !== undefined) {
+      details[key] = value;
+      hasEntries = true;
+    }
+  }
+  return hasEntries ? details : undefined;
+}
+
+function parseVerifyStatus(
+  structured: Record<string, unknown>,
+): "satisfied" | "unsatisfied" | "unknown" {
+  const candidates = [
+    structured["status"],
+    structured["overall"],
+    structured["verdict"],
+    structured["result"],
+  ];
+  for (const val of candidates) {
+    if (val === "satisfied" || val === "unsatisfied" || val === "unknown") {
+      return val;
+    }
+  }
+  if (structured["satisfied"] === true) {
+    return "satisfied";
+  }
+  if (structured["satisfied"] === false) {
+    return "unsatisfied";
+  }
+  return "unknown";
+}
+
+function normalizeVerifyPredicates(
+  expect: readonly VerifyStatePredicate[],
+): Record<string, unknown>[] {
+  if (!Array.isArray(expect) || expect.length < 1 || expect.length > 8) {
+    throw new NativeAppError(
+      "InvalidVerifyPredicateError",
+      "app.verifyState() requires between 1 and 8 predicates.",
+    );
+  }
+  return expect.map((pred, idx) => {
+    const rec = asRecord(pred);
+    if (!rec || (!rec["element"] && !rec["window"])) {
+      throw new NativeAppError(
+        "InvalidVerifyPredicateError",
+        `Predicate at index ${idx} must specify "element" and/or "window".`,
+      );
+    }
+    const normalized: Record<string, unknown> = {};
+    if (pred.element !== undefined) {
+      if (pred.element.exists === false) {
+        throw new NativeAppError(
+          "InvalidVerifyPredicateError",
+          `Predicate at index ${idx}: element.exists=false is rejected because accessibility walks are not exhaustive.`,
+        );
+      }
+      const selector: Record<string, unknown> = {};
+      if (pred.element.selector.role !== undefined) {
+        selector["role"] = pred.element.selector.role;
+      }
+      const labelContains =
+        pred.element.selector.labelContains ?? pred.element.selector.label_contains;
+      if (labelContains !== undefined) {
+        selector["label_contains"] = labelContains;
+      }
+      const elementOut: Record<string, unknown> = { selector };
+      if (pred.element.exists !== undefined) {
+        elementOut["exists"] = pred.element.exists;
+      }
+      if (pred.element.enabled !== undefined) {
+        elementOut["enabled"] = pred.element.enabled;
+      }
+      if (pred.element.selected !== undefined) {
+        elementOut["selected"] = pred.element.selected;
+      }
+      const valueEquals = pred.element.valueEquals ?? pred.element.value_equals;
+      if (valueEquals !== undefined) {
+        elementOut["value_equals"] = valueEquals;
+      }
+      normalized["element"] = elementOut;
+    }
+    if (pred.window !== undefined) {
+      const windowOut: Record<string, unknown> = {};
+      if (pred.window.exists !== undefined) {
+        windowOut["exists"] = pred.window.exists;
+      }
+      if (pred.window.bounds !== undefined) {
+        const boundsOut: Record<string, unknown> = {
+          x: pred.window.bounds.x,
+          y: pred.window.bounds.y,
+          width: pred.window.bounds.width,
+          height: pred.window.bounds.height,
+        };
+        const tolerancePx =
+          pred.window.bounds.tolerancePx ?? pred.window.bounds.tolerance_px;
+        if (tolerancePx !== undefined) {
+          boundsOut["tolerance_px"] = tolerancePx;
+        }
+        windowOut["bounds"] = boundsOut;
+      }
+      normalized["window"] = windowOut;
+    }
+    return normalized;
+  });
+}
+
+function formatVerifyStateText(result: VerifyStateResult): string {
+  const lines = [
+    `verifyState window=${result.windowId} (${result.appName}, pid=${result.pid}): ${result.status} (satisfied=${result.satisfied})`,
+  ];
+  for (let i = 0; i < result.predicates.length; i += 1) {
+    const p = result.predicates[i]!;
+    const pStatus = typeof p["status"] === "string" ? p["status"] : "unknown";
+    const pReason = typeof p["reason"] === "string" ? ` (${p["reason"]})` : "";
+    lines.push(`  [${i + 1}] ${pStatus}${pReason}`);
+  }
+  if (result.message && result.predicates.length === 0) {
+    lines.push(`  ${result.message}`);
+  }
+  return lines.join("\n");
+}
+
 export class NativeAppManager {
   private readonly driver: DriverBridge;
   private readonly emit: (observation: EmittedObservation) => void;
@@ -242,11 +454,106 @@ export class NativeAppManager {
   private markHandleClosed(handle: ManagedAppWindow, reason: string): void {
     handle.closed = true;
     handle.closedReason = reason;
+    handle.activeZoom = false;
     handle.tracker.invalidateAll();
+    this.clearCapturesForHandle(handle.handleId);
+  }
+
+  private markHandlesForPidClosed(pid: number, reason: string): void {
+    for (const handle of this.handles.values()) {
+      if (handle.pid === pid) {
+        this.markHandleClosed(handle, reason);
+      }
+    }
+  }
+
+  private clearCapturesForHandle(handleId: string): void {
     for (const [captureId, cap] of this.captures.entries()) {
-      if (cap.handleId === handle.handleId) {
+      if (cap.handleId === handleId) {
         this.captures.delete(captureId);
       }
+    }
+  }
+
+  setZoomActive(handleId: string, active: boolean): void {
+    const handle = this.getHandleOrThrow(handleId);
+    handle.activeZoom = active;
+  }
+
+  private async ensureToolAvailable(toolName: string): Promise<void> {
+    const caps = await this.driver.connect();
+    if (!caps.availableTools.has(toolName)) {
+      throw new NativeAppError(
+        "UnsupportedDriverFeatureError",
+        `Driver tool "${toolName}" is not available in the connected cua-driver instance.`,
+      );
+    }
+  }
+
+  private resolveRefOrThrow(
+    handle: ManagedAppWindow,
+    ref: number,
+  ): { readonly elementToken: string; readonly revision: number | null } {
+    const resolved = handle.tracker.resolveRef(ref);
+    if (!resolved.ok) {
+      throw new NativeAppError(
+        "StaleElementRefError",
+        resolved.expired
+          ? `Element ref ${ref} on window ${handle.windowId} (${handle.appName}) has expired because the element changed or was replaced. Call app.getAXState() to observe current elements.`
+          : `Element ref ${ref} does not exist on window ${handle.windowId} (${handle.appName}). Call app.getAXState() first.`,
+      );
+    }
+    return {
+      elementToken: resolved.elementToken,
+      revision: handle.tracker.getLatestRevision(),
+    };
+  }
+
+  private validateCaptureCoordinate(
+    handle: ManagedAppWindow,
+    target: CoordinateTarget,
+  ): CapturedScreenshot {
+    const cap = this.captures.get(target.captureId);
+    if (!cap) {
+      throw new NativeAppError(
+        "InvalidCaptureIdError",
+        `Capture "${target.captureId}" was not found or has expired. Take a new screenshot with app.getScreenshot().`,
+      );
+    }
+    if (cap.handleId !== handle.handleId || cap.windowId !== handle.windowId) {
+      throw new NativeAppError(
+        "CaptureWindowMismatchError",
+        `Capture "${target.captureId}" belongs to window ${cap.windowId}, not window ${handle.windowId} (${handle.appName}). Take a screenshot of the target window with app.getScreenshot().`,
+      );
+    }
+    if (
+      cap.width > 0 &&
+      cap.height > 0 &&
+      (target.x < 0 || target.y < 0 || target.x > cap.width || target.y > cap.height)
+    ) {
+      throw new NativeAppError(
+        "OutOfBoundsCoordinateError",
+        `Coordinates (${target.x}, ${target.y}) are outside capture "${target.captureId}" bounds (${cap.width}x${cap.height}).`,
+      );
+    }
+    return cap;
+  }
+
+  private validateZoomCoordinate(
+    handle: ManagedAppWindow,
+    target: ZoomCoordinateTarget,
+  ): void {
+    if (!handle.activeZoom) {
+      throw new NativeAppError(
+        "ZoomContextMissingError",
+        `No active zoom context exists for window ${handle.windowId} (${handle.appName}). Call app.zoom() before using fromZoom coordinates.`,
+      );
+    }
+    if (!Number.isFinite(target.x) || !Number.isFinite(target.y)) {
+      throw new NativeAppError(
+        "InvalidCoordinateError",
+        `Zoom coordinates (${target.x}, ${target.y}) must be finite numbers.`,
+      );
     }
   }
 
@@ -273,6 +580,7 @@ export class NativeAppManager {
       ...(win.bundleId !== undefined ? { bundleId: win.bundleId } : {}),
       tracker: new WindowAXTracker(),
       latestState: null,
+      activeZoom: false,
       closed: false,
     };
     this.handles.set(handleId, managed);
@@ -393,7 +701,7 @@ export class NativeAppManager {
   }
 
   async launch(
-    bundleId: string,
+    target: string | LaunchAppTarget,
     options: LaunchAppOptions = {},
   ): Promise<{
     readonly __cuaObserved: true;
@@ -414,19 +722,55 @@ export class NativeAppManager {
       );
     }
 
-    const args: Record<string, unknown> = {
-      bundle_id: bundleId,
-    };
+    let bundleId = options.bundleId;
+    let name = options.name;
+    if (typeof target === "string") {
+      const trimmed = target.trim();
+      if (trimmed.length > 0 && bundleId === undefined && name === undefined) {
+        if (looksLikeBundleId(trimmed)) {
+          bundleId = trimmed;
+        } else {
+          name = trimmed;
+        }
+      }
+    } else if (typeof target === "object" && target !== null) {
+      bundleId = bundleId ?? target.bundleId;
+      name = name ?? target.name;
+    }
+
+    if (!bundleId && !name) {
+      throw new NativeAppError(
+        "InvalidLaunchTargetError",
+        "cua.launch() requires a bundleId or app name.",
+      );
+    }
+
+    const args: Record<string, unknown> = {};
+    if (bundleId) {
+      args["bundle_id"] = bundleId;
+    } else if (name) {
+      args["name"] = name;
+    }
     if (options.newInstance) {
       args["creates_new_application_instance"] = true;
     }
+    if (options.urls && options.urls.length > 0) {
+      args["urls"] = [...options.urls];
+    }
+    if (options.additionalArguments && options.additionalArguments.length > 0) {
+      args["additional_arguments"] = [...options.additionalArguments];
+    }
+    if (options.webkitInspectorPort !== undefined) {
+      args["webkit_inspector_port"] = options.webkitInspectorPort;
+    }
 
+    const displayLabel = bundleId ?? name ?? "";
     const launchRes = await this.driver.callTool("launch_app", args);
     const refusal = extractRefusal(launchRes);
     if (refusal.refused) {
       throw new NativeAppError(
         "LaunchAppError",
-        `Failed to launch "${bundleId}" (${refusal.code ?? "refused"}): ${refusal.message}`,
+        `Failed to launch "${displayLabel}" (${refusal.code ?? "refused"}): ${refusal.message}`,
       );
     }
 
@@ -442,37 +786,31 @@ export class NativeAppManager {
       list.find((w) => w.layer === 0) ??
       list[0];
 
-    if (structured && Array.isArray(structured["windows"])) {
+    const listLookup = async (): Promise<readonly WindowInfo[]> => {
       const bundleMap = new Map<number, string>();
-      if (launchedPid !== undefined) {
+      if (launchedPid !== undefined && bundleId) {
         bundleMap.set(launchedPid, bundleId);
       }
-      const listed = await fetchWindows(
+      return fetchWindows(
         this.driver,
-        launchedPid !== undefined ? { pid: launchedPid } : { app: bundleId },
+        launchedPid !== undefined ? { pid: launchedPid } : { app: displayLabel },
         bundleMap,
       );
-      chosenWindow = tryPickWindow(listed);
+    };
+
+    if (structured && Array.isArray(structured["windows"])) {
+      chosenWindow = tryPickWindow(await listLookup());
     }
 
     while (!chosenWindow && Date.now() < deadline) {
       await sleep(200);
-      const bundleMap = new Map<number, string>();
-      if (launchedPid !== undefined) {
-        bundleMap.set(launchedPid, bundleId);
-      }
-      const listed = await fetchWindows(
-        this.driver,
-        launchedPid !== undefined ? { pid: launchedPid } : { app: bundleId },
-        bundleMap,
-      );
-      chosenWindow = tryPickWindow(listed);
+      chosenWindow = tryPickWindow(await listLookup());
     }
 
     if (!chosenWindow) {
       throw new NativeAppError(
         "LaunchWindowTimeoutError",
-        `Launched "${bundleId}" but no window became ready within ${timeoutMs}ms. Inspect windows with cua.listWindows().`,
+        `Launched "${displayLabel}" but no window became ready within ${timeoutMs}ms. Inspect windows with cua.listWindows().`,
       );
     }
 
@@ -681,6 +1019,7 @@ export class NativeAppManager {
       ...(windowBounds !== undefined ? { windowBounds } : {}),
       mimeType,
     };
+    handle.activeZoom = false;
     this.captures.set(captureId, captured);
     return captured;
   }
@@ -894,34 +1233,16 @@ export class NativeAppManager {
     const handle = this.getHandleOrThrow(handleId);
     const deliveryMode = options.foreground ? "foreground" : "background";
 
-    if (
-      typeof target === "number" ||
-      (typeof target === "object" &&
-        target !== null &&
-        "ref" in target &&
-        typeof (target as { readonly ref: unknown }).ref === "number")
-    ) {
-      const ref =
-        typeof target === "number"
-          ? target
-          : (target as { readonly ref: number }).ref;
-      const resolved = handle.tracker.resolveRef(ref);
-      if (!resolved.ok) {
-        throw new NativeAppError(
-          "StaleElementRefError",
-          resolved.expired
-            ? `Element ref ${ref} on window ${handle.windowId} (${handle.appName}) has expired because the element changed or was replaced. Call app.getAXState() to observe current elements.`
-            : `Element ref ${ref} does not exist on window ${handle.windowId} (${handle.appName}). Call app.getAXState() first.`,
-        );
-      }
+    const ref = extractRefTarget(target);
+    if (ref !== null) {
+      const resolved = this.resolveRefOrThrow(handle, ref);
 
       const args: Record<string, unknown> = {
         element_token: resolved.elementToken,
         delivery_mode: deliveryMode,
       };
-      const revision = handle.tracker.getLatestRevision();
-      if (revision !== null) {
-        args["ui_tree_revision"] = revision;
+      if (resolved.revision !== null) {
+        args["ui_tree_revision"] = resolved.revision;
       }
       if (options.button) {
         args["button"] = options.button;
@@ -931,6 +1252,9 @@ export class NativeAppManager {
       }
       if (options.modifiers && options.modifiers.length > 0) {
         args["modifier"] = options.modifiers;
+      }
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
       }
 
       const res = await this.driver.callTool("click", args);
@@ -944,38 +1268,50 @@ export class NativeAppManager {
       );
     }
 
-    if (
-      typeof target === "object" &&
-      target !== null &&
-      "captureId" in target &&
-      typeof target.captureId === "string" &&
-      typeof target.x === "number" &&
-      typeof target.y === "number"
-    ) {
-      const cap = this.captures.get(target.captureId);
-      if (!cap) {
+    if (isZoomCoordinateTarget(target)) {
+      if (options.debugImageOut) {
         throw new NativeAppError(
-          "InvalidCaptureIdError",
-          `Capture "${target.captureId}" was not found or has expired. Take a new screenshot with app.getScreenshot().`,
+          "InvalidClickOptionsError",
+          "debugImageOut cannot be combined with fromZoom coordinates.",
         );
       }
-      if (cap.handleId !== handle.handleId || cap.windowId !== handle.windowId) {
-        throw new NativeAppError(
-          "CaptureWindowMismatchError",
-          `Capture "${target.captureId}" belongs to window ${cap.windowId}, not window ${handle.windowId} (${handle.appName}). Take a screenshot of the target window with app.getScreenshot().`,
-        );
+      this.validateZoomCoordinate(handle, target);
+      await this.ensureWindowAlive(handle);
+
+      const args: Record<string, unknown> = {
+        pid: handle.pid,
+        window_id: handle.windowId,
+        x: target.x,
+        y: target.y,
+        from_zoom: true,
+        delivery_mode: deliveryMode,
+      };
+      if (options.button) {
+        args["button"] = options.button;
       }
-      if (
-        cap.width > 0 &&
-        cap.height > 0 &&
-        (target.x < 0 || target.y < 0 || target.x > cap.width || target.y > cap.height)
-      ) {
-        throw new NativeAppError(
-          "OutOfBoundsCoordinateError",
-          `Coordinates (${target.x}, ${target.y}) are outside capture "${target.captureId}" bounds (${cap.width}x${cap.height}).`,
-        );
+      if (options.count !== undefined) {
+        args["count"] = options.count;
+      }
+      if (options.modifiers && options.modifiers.length > 0) {
+        args["modifier"] = options.modifiers;
+      }
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
       }
 
+      const res = await this.driver.callTool("click", args);
+      return this.interpretActionResult(
+        handle,
+        "click",
+        deliveryMode,
+        { fromZoom: true, x: target.x, y: target.y },
+        res,
+        "app.getAXState() or app.getScreenshot()",
+      );
+    }
+
+    if (isCoordinateTarget(target)) {
+      const cap = this.validateCaptureCoordinate(handle, target);
       await this.ensureWindowAlive(handle);
 
       const args: Record<string, unknown> = {
@@ -997,6 +1333,12 @@ export class NativeAppManager {
       if (options.modifiers && options.modifiers.length > 0) {
         args["modifier"] = options.modifiers;
       }
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
+      }
+      if (options.debugImageOut) {
+        args["debug_image_out"] = options.debugImageOut;
+      }
 
       const res = await this.driver.callTool("click", args);
       return this.interpretActionResult(
@@ -1011,7 +1353,136 @@ export class NativeAppManager {
 
     throw new NativeAppError(
       "InvalidClickTargetError",
-      "app.click() requires either an element ref number or { captureId, x, y }.",
+      "app.click() requires an element ref number, { captureId, x, y }, or { fromZoom: true, x, y }.",
+    );
+  }
+
+  async doubleClick(
+    handleId: string,
+    target: AppClickTarget,
+    options: AppDoubleClickOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("double_click");
+    const handle = this.getHandleOrThrow(handleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+
+    const ref = extractRefTarget(target);
+    if (ref !== null) {
+      const resolved = this.resolveRefOrThrow(handle, ref);
+      const args: Record<string, unknown> = {
+        element_token: resolved.elementToken,
+        delivery_mode: deliveryMode,
+      };
+      if (resolved.revision !== null) {
+        args["ui_tree_revision"] = resolved.revision;
+      }
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
+      }
+      const res = await this.driver.callTool("double_click", args);
+      return this.interpretActionResult(
+        handle,
+        "doubleClick",
+        deliveryMode,
+        { ref },
+        res,
+        "app.getAXState()",
+      );
+    }
+
+    if (isCoordinateTarget(target)) {
+      this.validateCaptureCoordinate(handle, target);
+      await this.ensureWindowAlive(handle);
+      const args: Record<string, unknown> = {
+        pid: handle.pid,
+        window_id: handle.windowId,
+        x: target.x,
+        y: target.y,
+        delivery_mode: deliveryMode,
+      };
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
+      }
+      const res = await this.driver.callTool("double_click", args);
+      return this.interpretActionResult(
+        handle,
+        "doubleClick",
+        deliveryMode,
+        { captureId: target.captureId, x: target.x, y: target.y },
+        res,
+        "app.getAXState() or app.getScreenshot()",
+      );
+    }
+
+    throw new NativeAppError(
+      "InvalidClickTargetError",
+      "app.doubleClick() requires either an element ref number or { captureId, x, y }.",
+    );
+  }
+
+  async rightClick(
+    handleId: string,
+    target: AppClickTarget,
+    options: AppRightClickOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("right_click");
+    const handle = this.getHandleOrThrow(handleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+
+    const ref = extractRefTarget(target);
+    if (ref !== null) {
+      const resolved = this.resolveRefOrThrow(handle, ref);
+      const args: Record<string, unknown> = {
+        element_token: resolved.elementToken,
+        delivery_mode: deliveryMode,
+      };
+      if (resolved.revision !== null) {
+        args["ui_tree_revision"] = resolved.revision;
+      }
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
+      }
+      const res = await this.driver.callTool("right_click", args);
+      return this.interpretActionResult(
+        handle,
+        "rightClick",
+        deliveryMode,
+        { ref },
+        res,
+        "app.getAXState()",
+      );
+    }
+
+    if (isCoordinateTarget(target)) {
+      this.validateCaptureCoordinate(handle, target);
+      await this.ensureWindowAlive(handle);
+      const args: Record<string, unknown> = {
+        pid: handle.pid,
+        window_id: handle.windowId,
+        x: target.x,
+        y: target.y,
+        delivery_mode: deliveryMode,
+      };
+      if (options.modifiers && options.modifiers.length > 0) {
+        args["modifier"] = options.modifiers;
+      }
+      if (options.postActionWait) {
+        args["post_action_wait"] = options.postActionWait;
+      }
+      const res = await this.driver.callTool("right_click", args);
+      return this.interpretActionResult(
+        handle,
+        "rightClick",
+        deliveryMode,
+        { captureId: target.captureId, x: target.x, y: target.y },
+        res,
+        "app.getAXState() or app.getScreenshot()",
+      );
+    }
+
+    throw new NativeAppError(
+      "InvalidClickTargetError",
+      "app.rightClick() requires either an element ref number or { captureId, x, y }.",
     );
   }
 
@@ -1022,30 +1493,65 @@ export class NativeAppManager {
   ): Promise<NativeActionResult> {
     const handle = this.getHandleOrThrow(handleId);
     const deliveryMode = options.foreground ? "foreground" : "background";
-    await this.ensureWindowAlive(handle);
 
     const args: Record<string, unknown> = {
       text,
       delivery_mode: deliveryMode,
-      literal: true,
+      literal: options.literal ?? true,
     };
+    if (options.delayMs !== undefined) {
+      args["delay_ms"] = options.delayMs;
+    }
+    if (options.lockedInput !== undefined) {
+      args["locked_input"] = options.lockedInput;
+    }
+    if (options.postActionWait) {
+      args["post_action_wait"] = options.postActionWait;
+    }
 
+    let targetInfo: Record<string, unknown> = { windowId: handle.windowId };
     if (options.ref !== undefined) {
-      const resolved = handle.tracker.resolveRef(options.ref);
-      if (!resolved.ok) {
+      const resolved = this.resolveRefOrThrow(handle, options.ref);
+      await this.ensureWindowAlive(handle);
+      args["element_token"] = resolved.elementToken;
+      if (resolved.revision !== null) {
+        args["ui_tree_revision"] = resolved.revision;
+      }
+      targetInfo = { ref: options.ref };
+    } else if (options.coordinate !== undefined) {
+      if (isZoomCoordinateTarget(options.coordinate)) {
+        this.validateZoomCoordinate(handle, options.coordinate);
+        await this.ensureWindowAlive(handle);
+        args["pid"] = handle.pid;
+        args["window_id"] = handle.windowId;
+        args["x"] = options.coordinate.x;
+        args["y"] = options.coordinate.y;
+        args["from_zoom"] = true;
+        targetInfo = {
+          fromZoom: true,
+          x: options.coordinate.x,
+          y: options.coordinate.y,
+        };
+      } else if (isCoordinateTarget(options.coordinate)) {
+        this.validateCaptureCoordinate(handle, options.coordinate);
+        await this.ensureWindowAlive(handle);
+        args["pid"] = handle.pid;
+        args["window_id"] = handle.windowId;
+        args["x"] = options.coordinate.x;
+        args["y"] = options.coordinate.y;
+        targetInfo = {
+          captureId: options.coordinate.captureId,
+          x: options.coordinate.x,
+          y: options.coordinate.y,
+        };
+      } else {
         throw new NativeAppError(
-          "StaleElementRefError",
-          resolved.expired
-            ? `Element ref ${options.ref} on window ${handle.windowId} (${handle.appName}) has expired. Call app.getAXState() first.`
-            : `Element ref ${options.ref} does not exist on window ${handle.windowId} (${handle.appName}). Call app.getAXState() first.`,
+          "InvalidCoordinateError",
+          "app.typeText() coordinate must be { captureId, x, y } or { fromZoom: true, x, y }.",
         );
       }
-      args["element_token"] = resolved.elementToken;
-      const revision = handle.tracker.getLatestRevision();
-      if (revision !== null) {
-        args["ui_tree_revision"] = revision;
-      }
     } else {
+      await this.ensureWindowAlive(handle);
       args["pid"] = handle.pid;
       args["window_id"] = handle.windowId;
     }
@@ -1055,7 +1561,7 @@ export class NativeAppManager {
       handle,
       "typeText",
       deliveryMode,
-      options.ref !== undefined ? { ref: options.ref } : { windowId: handle.windowId },
+      targetInfo,
       res,
       "app.getAXState()",
     );
@@ -1068,29 +1574,42 @@ export class NativeAppManager {
   ): Promise<NativeActionResult> {
     const handle = this.getHandleOrThrow(handleId);
     const deliveryMode = options.foreground ? "foreground" : "background";
-    await this.ensureWindowAlive(handle);
 
     const args: Record<string, unknown> = {
       key,
       delivery_mode: deliveryMode,
     };
+    if (options.lockedInput !== undefined) {
+      args["locked_input"] = options.lockedInput;
+    }
+    if (options.postActionWait) {
+      args["post_action_wait"] = options.postActionWait;
+    }
 
+    let targetInfo: Record<string, unknown> = { windowId: handle.windowId, key };
     if (options.ref !== undefined) {
-      const resolved = handle.tracker.resolveRef(options.ref);
-      if (!resolved.ok) {
-        throw new NativeAppError(
-          "StaleElementRefError",
-          resolved.expired
-            ? `Element ref ${options.ref} on window ${handle.windowId} (${handle.appName}) has expired. Call app.getAXState() first.`
-            : `Element ref ${options.ref} does not exist on window ${handle.windowId} (${handle.appName}). Call app.getAXState() first.`,
-        );
-      }
+      const resolved = this.resolveRefOrThrow(handle, options.ref);
+      await this.ensureWindowAlive(handle);
       args["element_token"] = resolved.elementToken;
-      const revision = handle.tracker.getLatestRevision();
-      if (revision !== null) {
-        args["ui_tree_revision"] = revision;
+      if (resolved.revision !== null) {
+        args["ui_tree_revision"] = resolved.revision;
       }
+      targetInfo = { ref: options.ref, key };
+    } else if (options.coordinate !== undefined) {
+      this.validateCaptureCoordinate(handle, options.coordinate);
+      await this.ensureWindowAlive(handle);
+      args["pid"] = handle.pid;
+      args["window_id"] = handle.windowId;
+      args["x"] = options.coordinate.x;
+      args["y"] = options.coordinate.y;
+      targetInfo = {
+        captureId: options.coordinate.captureId,
+        x: options.coordinate.x,
+        y: options.coordinate.y,
+        key,
+      };
     } else {
+      await this.ensureWindowAlive(handle);
       args["pid"] = handle.pid;
       args["window_id"] = handle.windowId;
     }
@@ -1104,12 +1623,545 @@ export class NativeAppManager {
       handle,
       "pressKey",
       deliveryMode,
-      options.ref !== undefined
-        ? { ref: options.ref, key }
-        : { windowId: handle.windowId, key },
+      targetInfo,
       res,
       "app.getAXState()",
     );
+  }
+
+  async hotkey(
+    handleId: string,
+    keys: readonly string[],
+    options: AppHotkeyOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("hotkey");
+    if (
+      !Array.isArray(keys) ||
+      keys.length === 0 ||
+      keys.some((k) => typeof k !== "string" || k.trim().length === 0)
+    ) {
+      throw new NativeAppError(
+        "InvalidHotkeyError",
+        "app.hotkey() requires a non-empty array of key strings, e.g. [\"cmd\", \"c\"].",
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+
+    const args: Record<string, unknown> = {
+      keys: [...keys],
+      delivery_mode: deliveryMode,
+    };
+    if (options.postActionWait) {
+      args["post_action_wait"] = options.postActionWait;
+    }
+
+    let targetInfo: Record<string, unknown> = { windowId: handle.windowId, keys };
+    if (options.ref !== undefined) {
+      const resolved = this.resolveRefOrThrow(handle, options.ref);
+      await this.ensureWindowAlive(handle);
+      args["element_token"] = resolved.elementToken;
+      if (resolved.revision !== null) {
+        args["ui_tree_revision"] = resolved.revision;
+      }
+      if (options.foreground) {
+        args["window_id"] = handle.windowId;
+      }
+      targetInfo = { ref: options.ref, keys };
+    } else if (options.coordinate !== undefined) {
+      this.validateCaptureCoordinate(handle, options.coordinate);
+      await this.ensureWindowAlive(handle);
+      args["pid"] = handle.pid;
+      args["window_id"] = handle.windowId;
+      args["x"] = options.coordinate.x;
+      args["y"] = options.coordinate.y;
+      targetInfo = {
+        captureId: options.coordinate.captureId,
+        x: options.coordinate.x,
+        y: options.coordinate.y,
+        keys,
+      };
+    } else {
+      await this.ensureWindowAlive(handle);
+      args["pid"] = handle.pid;
+      args["window_id"] = handle.windowId;
+    }
+
+    const res = await this.driver.callTool("hotkey", args);
+    return this.interpretActionResult(
+      handle,
+      "hotkey",
+      deliveryMode,
+      targetInfo,
+      res,
+      "app.getAXState()",
+    );
+  }
+
+  async setValue(
+    handleId: string,
+    target: AppElementRefTarget,
+    value: string,
+    options: SetValueOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("set_value");
+    const handle = this.getHandleOrThrow(handleId);
+    const ref = extractRefTarget(target);
+    if (ref === null) {
+      throw new NativeAppError(
+        "InvalidSetValueTargetError",
+        "app.setValue() requires an element ref number or { ref }.",
+      );
+    }
+    const resolved = this.resolveRefOrThrow(handle, ref);
+
+    const args: Record<string, unknown> = {
+      element_token: resolved.elementToken,
+      value,
+    };
+    if (resolved.revision !== null) {
+      args["ui_tree_revision"] = resolved.revision;
+    }
+    if (options.postActionWait) {
+      args["post_action_wait"] = options.postActionWait;
+    }
+
+    const res = await this.driver.callTool("set_value", args);
+    return this.interpretActionResult(
+      handle,
+      "setValue",
+      "background",
+      { ref, value },
+      res,
+      "app.getAXState()",
+    );
+  }
+
+  async invokeMenu(
+    handleId: string,
+    path: readonly string[],
+    options: InvokeMenuOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("invoke_menu");
+    if (
+      !Array.isArray(path) ||
+      path.length < 1 ||
+      path.length > 16 ||
+      path.some((seg) => typeof seg !== "string" || seg.trim().length === 0)
+    ) {
+      throw new NativeAppError(
+        "InvalidMenuPathError",
+        "app.invokeMenu() requires a menu path array of 1 to 16 non-empty labels.",
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+    await this.ensureWindowAlive(handle);
+
+    const res = await this.driver.callTool("invoke_menu", {
+      pid: handle.pid,
+      window_id: handle.windowId,
+      path: [...path],
+      delivery_mode: deliveryMode,
+    });
+    return this.interpretActionResult(
+      handle,
+      "invokeMenu",
+      deliveryMode,
+      { path },
+      res,
+      "app.getAXState()",
+    );
+  }
+
+  async scroll(
+    handleId: string,
+    target: AppClickTarget | null | undefined,
+    options: AppScrollOptions,
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("scroll");
+    if (
+      !options ||
+      (options.direction !== "up" &&
+        options.direction !== "down" &&
+        options.direction !== "left" &&
+        options.direction !== "right")
+    ) {
+      throw new NativeAppError(
+        "InvalidScrollOptionsError",
+        'app.scroll() requires options.direction to be "up", "down", "left", or "right".',
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+
+    const args: Record<string, unknown> = {
+      direction: options.direction,
+      delivery_mode: deliveryMode,
+    };
+    if (options.amount !== undefined) {
+      args["amount"] = options.amount;
+    }
+    if (options.by !== undefined) {
+      args["by"] = options.by;
+    }
+    if (options.postActionWait) {
+      args["post_action_wait"] = options.postActionWait;
+    }
+
+    let targetInfo: Record<string, unknown> = {
+      windowId: handle.windowId,
+      direction: options.direction,
+    };
+    if (target !== null && target !== undefined) {
+      const ref = extractRefTarget(target);
+      if (ref !== null) {
+        const resolved = this.resolveRefOrThrow(handle, ref);
+        args["element_token"] = resolved.elementToken;
+        if (resolved.revision !== null) {
+          args["ui_tree_revision"] = resolved.revision;
+        }
+        targetInfo = { ref, direction: options.direction };
+      } else if (isCoordinateTarget(target)) {
+        this.validateCaptureCoordinate(handle, target);
+        await this.ensureWindowAlive(handle);
+        args["pid"] = handle.pid;
+        args["window_id"] = handle.windowId;
+        args["x"] = target.x;
+        args["y"] = target.y;
+        targetInfo = {
+          captureId: target.captureId,
+          x: target.x,
+          y: target.y,
+          direction: options.direction,
+        };
+      } else {
+        throw new NativeAppError(
+          "InvalidScrollTargetError",
+          "app.scroll() target must be omitted/null, an element ref number, or { captureId, x, y }.",
+        );
+      }
+    } else {
+      await this.ensureWindowAlive(handle);
+      args["pid"] = handle.pid;
+      args["window_id"] = handle.windowId;
+    }
+
+    const res = await this.driver.callTool("scroll", args);
+    return this.interpretActionResult(
+      handle,
+      "scroll",
+      deliveryMode,
+      targetInfo,
+      res,
+      "app.getAXState() or app.getScreenshot()",
+    );
+  }
+
+  async drag(
+    handleId: string,
+    from: CoordinateTarget | ZoomCoordinateTarget,
+    to: AppDragEndpoint,
+    options: AppDragOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("drag");
+    const handle = this.getHandleOrThrow(handleId);
+    const deliveryMode = options.foreground ? "foreground" : "background";
+
+    let fromZoom = false;
+    let targetInfo: Record<string, unknown>;
+
+    if (isZoomCoordinateTarget(from)) {
+      this.validateZoomCoordinate(handle, from);
+      if (isCoordinateTarget(to)) {
+        throw new NativeAppError(
+          "InvalidDragTargetError",
+          "app.drag() cannot mix fromZoom coordinates with a screenshot captureId.",
+        );
+      }
+      if (!isPointLike(to)) {
+        throw new NativeAppError(
+          "InvalidDragTargetError",
+          "app.drag() destination must specify finite x and y coordinates.",
+        );
+      }
+      fromZoom = true;
+      targetInfo = {
+        fromZoom: true,
+        from: { x: from.x, y: from.y },
+        to: { x: to.x, y: to.y },
+      };
+    } else if (isCoordinateTarget(from)) {
+      const fromCap = this.validateCaptureCoordinate(handle, from);
+      if (isZoomCoordinateTarget(to)) {
+        throw new NativeAppError(
+          "InvalidDragTargetError",
+          "app.drag() cannot mix screenshot captureId coordinates with fromZoom.",
+        );
+      }
+      if (isCoordinateTarget(to)) {
+        this.validateCaptureCoordinate(handle, to);
+      } else if (isPointLike(to)) {
+        this.validateCaptureCoordinate(handle, {
+          captureId: fromCap.captureId,
+          x: to.x,
+          y: to.y,
+        });
+      } else {
+        throw new NativeAppError(
+          "InvalidDragTargetError",
+          "app.drag() destination must specify { captureId, x, y } or { x, y }.",
+        );
+      }
+      targetInfo = {
+        captureId: from.captureId,
+        from: { x: from.x, y: from.y },
+        to: { x: to.x, y: to.y },
+      };
+    } else {
+      throw new NativeAppError(
+        "InvalidDragTargetError",
+        "app.drag() origin must be { captureId, x, y } or { fromZoom: true, x, y }.",
+      );
+    }
+
+    await this.ensureWindowAlive(handle);
+
+    const args: Record<string, unknown> = {
+      pid: handle.pid,
+      window_id: handle.windowId,
+      from_x: from.x,
+      from_y: from.y,
+      to_x: to.x,
+      to_y: to.y,
+      delivery_mode: deliveryMode,
+    };
+    if (fromZoom) {
+      args["from_zoom"] = true;
+    }
+    if (options.button) {
+      args["button"] = options.button;
+    }
+    if (options.durationMs !== undefined) {
+      args["duration_ms"] = options.durationMs;
+    }
+    if (options.steps !== undefined) {
+      args["steps"] = options.steps;
+    }
+    if (options.modifiers && options.modifiers.length > 0) {
+      args["modifier"] = options.modifiers;
+    }
+    if (options.postActionWait) {
+      args["post_action_wait"] = options.postActionWait;
+    }
+    const revision = handle.tracker.getLatestRevision();
+    if (revision !== null) {
+      args["ui_tree_revision"] = revision;
+    }
+
+    const res = await this.driver.callTool("drag", args);
+    return this.interpretActionResult(
+      handle,
+      "drag",
+      deliveryMode,
+      targetInfo,
+      res,
+      "app.getAXState() or app.getScreenshot()",
+    );
+  }
+
+  async bringToFront(handleId: string): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("bring_to_front");
+    const handle = this.getHandleOrThrow(handleId);
+    await this.ensureWindowAlive(handle);
+
+    const res = await this.driver.callTool("bring_to_front", {
+      pid: handle.pid,
+      window_id: handle.windowId,
+    });
+    return this.interpretActionResult(
+      handle,
+      "bringToFront",
+      "foreground",
+      { windowId: handle.windowId, pid: handle.pid },
+      res,
+      "app.getAXState()",
+    );
+  }
+
+  async setFrame(handleId: string, frame: WindowBounds): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("set_window_frame");
+    if (
+      !frame ||
+      !Number.isFinite(frame.x) ||
+      !Number.isFinite(frame.y) ||
+      !Number.isFinite(frame.width) ||
+      !Number.isFinite(frame.height) ||
+      frame.width <= 0 ||
+      frame.height <= 0
+    ) {
+      throw new NativeAppError(
+        "InvalidWindowFrameError",
+        "app.setFrame() requires finite { x, y, width, height } with width > 0 and height > 0.",
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    await this.ensureWindowAlive(handle);
+
+    const res = await this.driver.callTool("set_window_frame", {
+      pid: handle.pid,
+      window_id: handle.windowId,
+      x: frame.x,
+      y: frame.y,
+      width: frame.width,
+      height: frame.height,
+    });
+    const actionResult = this.interpretActionResult(
+      handle,
+      "setFrame",
+      "background",
+      {
+        windowId: handle.windowId,
+        x: frame.x,
+        y: frame.y,
+        width: frame.width,
+        height: frame.height,
+      },
+      res,
+      "app.getScreenshot() or app.getAXState()",
+    );
+    handle.activeZoom = false;
+    this.clearCapturesForHandle(handle.handleId);
+    return actionResult;
+  }
+
+  async kill(handleId: string): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("kill_app");
+    const handle = this.getHandleOrThrow(handleId);
+
+    const res = await this.driver.callTool("kill_app", {
+      pid: handle.pid,
+    });
+    const actionResult = this.interpretActionResult(
+      handle,
+      "kill",
+      "background",
+      { pid: handle.pid, windowId: handle.windowId },
+      res,
+      "cua.listApps() or cua.listWindows()",
+    );
+    this.markHandlesForPidClosed(handle.pid, "terminated via app.kill()");
+    return actionResult;
+  }
+
+  async verifyState(
+    handleId: string,
+    expect: readonly VerifyStatePredicate[],
+    options: VerifyStateOptions = {},
+  ): Promise<
+    | VerifyStateResult
+    | { readonly __cuaObserved: true; readonly data: VerifyStateResult }
+  > {
+    await this.ensureToolAvailable("verify_state");
+    const handle = this.getHandleOrThrow(handleId);
+    const normalizedExpect = normalizeVerifyPredicates(expect);
+
+    const args: Record<string, unknown> = {
+      pid: handle.pid,
+      window_id: handle.windowId,
+      expect: normalizedExpect,
+    };
+    if (options.stableSamples !== undefined) {
+      args["stable_samples"] = options.stableSamples;
+    }
+    if (options.timeoutMs !== undefined) {
+      args["timeout_ms"] = options.timeoutMs;
+    }
+    if (options.includeScreenshot !== undefined) {
+      args["include_screenshot"] = options.includeScreenshot;
+    }
+
+    const res = await this.driver.callTool("verify_state", args);
+    const refusal = extractRefusal(res);
+    if (refusal.refused) {
+      if (isWindowIdentityFailure(refusal.code, refusal.message)) {
+        this.markHandleClosed(handle, refusal.code ?? "window not found");
+        throw new NativeAppError(
+          "WindowClosedError",
+          `Window ${handle.windowId} (${handle.appName}, pid ${handle.pid}) is no longer available. Re-select with cua.getApp().`,
+        );
+      }
+      throw new NativeAppError(
+        "VerifyStateError",
+        `verifyState failed on window ${handle.windowId} (${handle.appName}, pid ${handle.pid}) (${refusal.code ?? "refused"}): ${refusal.message}`,
+      );
+    }
+
+    const structured = getStructuredContent(res) ?? {};
+    const status = parseVerifyStatus(structured);
+    const rawPredicates = Array.isArray(structured["predicates"])
+      ? structured["predicates"]
+      : Array.isArray(structured["results"])
+        ? structured["results"]
+        : [];
+    const predicates = rawPredicates
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => item !== null);
+
+    const image = extractImageBlock(res);
+    let screenshot: ScreenshotResult | null = null;
+    if (image) {
+      const cap = this.registerCapture(handle, structured, image.mimeType);
+      screenshot = {
+        captureId: cap.captureId,
+        windowId: handle.windowId,
+        pid: handle.pid,
+        width: cap.width,
+        height: cap.height,
+        scale: cap.scale,
+        mimeType: cap.mimeType,
+        ...(cap.windowBounds !== undefined ? { windowBounds: cap.windowBounds } : {}),
+      };
+    }
+
+    const text = getResultText(res);
+    const result: VerifyStateResult = {
+      status,
+      satisfied: status === "satisfied",
+      windowId: handle.windowId,
+      pid: handle.pid,
+      appName: handle.appName,
+      predicates,
+      screenshot,
+      ...(text.length > 0 ? { message: text } : {}),
+      ...(Object.keys(structured).length > 0 ? { raw: structured } : {}),
+    };
+
+    if (options.emit !== false) {
+      this.emit({
+        kind: "text",
+        label: "verify",
+        text: formatVerifyStateText(result),
+      });
+      if (screenshot && image) {
+        this.emit({
+          kind: "text",
+          label: "screenshot",
+          text: `captureId=${screenshot.captureId} window=${handle.windowId} (${handle.appName}) ${screenshot.width}x${screenshot.height} (${screenshot.mimeType})`,
+        });
+        this.emit({
+          kind: "image",
+          image: {
+            mimeType: image.mimeType,
+            dataBase64: image.dataBase64,
+            captureId: screenshot.captureId,
+          },
+        });
+      }
+      return { __cuaObserved: true, data: result };
+    }
+
+    return result;
   }
 
   private interpretActionResult(
@@ -1145,6 +2197,7 @@ export class NativeAppManager {
     const effect =
       refusal.effect === "unverifiable" ? "unverifiable" : "confirmed";
     const text = getResultText(res);
+    const details = extractActionDetails(getStructuredContent(res));
     return {
       delivered: true,
       effect,
@@ -1156,6 +2209,7 @@ export class NativeAppManager {
       target,
       ...(text.length > 0 ? { message: text } : {}),
       ...(effect === "unverifiable" ? { nextObservation } : {}),
+      ...(details !== undefined ? { details } : {}),
     };
   }
 }
