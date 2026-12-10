@@ -102,6 +102,16 @@ export interface AmbiguousAppResult {
   readonly candidates: readonly WindowInfo[];
 }
 
+export interface AmbiguousTabResult {
+  readonly status: "ambiguous";
+  readonly candidates: readonly (DiscoveredTabInfo & {
+    readonly windowId: number;
+    readonly appName: string;
+  })[];
+}
+
+export type BrowserNeedsPrepareResult = NeedsPrepareBrowserDiscovery;
+
 export interface AXStateOptions extends ObservationOptions {
   readonly query?: string;
   readonly full?: boolean;
@@ -196,13 +206,176 @@ export interface AppTarget {
 
 export interface BrowserTarget {
   readonly windowId?: string | number;
+  readonly pid?: number;
   readonly name?: string;
   readonly bundleId?: string;
+}
+
+export interface PrepareBrowserOptions {
+  readonly mode?: "isolated_new" | "isolated_named";
+  readonly name?: string;
+  readonly profile?: {
+    readonly mode: "isolated_new" | "isolated_named";
+    readonly name?: string;
+  };
+  readonly strategy?: "existing_profile" | { readonly kind: "existing_profile" };
+  readonly foreground?: boolean;
+  readonly allowLaunch?: boolean;
+  readonly timeoutMs?: number;
 }
 
 export interface TabTarget {
   readonly tabId?: string;
   readonly url?: string;
+}
+
+export interface PageElementInfo {
+  readonly ref: string;
+  readonly role: string;
+  readonly name?: string;
+  readonly value?: string;
+  readonly frame?: string;
+  readonly visibility: string;
+  readonly actions: readonly string[];
+  readonly states: Readonly<Record<string, unknown>>;
+}
+
+export interface PageElementLocator {
+  readonly __elementRef: true;
+  readonly tabHandleId: string;
+  readonly tabId: string;
+  readonly snapshotGeneration: number;
+  readonly ref: string;
+  readonly role: string;
+  readonly name?: string;
+  readonly value?: string;
+  readonly actions: readonly string[];
+  readonly visibility: string;
+}
+
+export interface TabStateOptions extends ObservationOptions {
+  readonly query?: string;
+  readonly scopeRef?: string;
+  readonly continuation?: string;
+  readonly role?: string;
+  readonly name?: string;
+  readonly text?: string;
+}
+
+export interface TabStateResult {
+  readonly tabId: string;
+  readonly url: string;
+  readonly title: string;
+  readonly snapshotId: string;
+  readonly complete: boolean;
+  readonly continuation: string | null;
+  readonly outline: string;
+  readonly elements: readonly PageElementInfo[];
+  readonly contentElements: readonly PageElementInfo[];
+}
+
+export interface TabScreenshotOptions extends ObservationOptions {
+  readonly maxDimension?: number;
+  readonly clip?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+}
+
+export interface TabScreenshotResult {
+  readonly captureId: string;
+  readonly tabId: string;
+  readonly url: string;
+  readonly width: number;
+  readonly height: number;
+  readonly viewportCssWidth: number;
+  readonly viewportCssHeight: number;
+  readonly pixelToCssScaleX: number;
+  readonly pixelToCssScaleY: number;
+  readonly mimeType: string;
+}
+
+export interface TabNavigateResult {
+  readonly navigated: boolean;
+  readonly tabId: string;
+  readonly url: string;
+  readonly refsInvalidated: boolean;
+}
+
+export interface DeclarativeTabCondition {
+  readonly text?: string;
+  readonly role?: string;
+  readonly name?: string;
+  readonly value?: string;
+  readonly url?: string;
+  readonly title?: string;
+}
+
+export type TabCondition = string | DeclarativeTabCondition;
+
+export type TabWaitForPredicate = (
+  state: TabStateResult,
+) => boolean | Promise<boolean>;
+
+export interface TabWaitForOptions extends ObservationOptions {
+  readonly timeoutMs?: number;
+  readonly intervalMs?: number;
+  readonly query?: string;
+  readonly scopeRef?: string;
+}
+
+export interface TabGetByRoleOptions {
+  readonly name?: string;
+  readonly exact?: boolean;
+  readonly visibleOnly?: boolean;
+}
+
+export type TabClickTarget =
+  | PageElementLocator
+  | string
+  | { readonly ref: string }
+  | CoordinateTarget;
+
+export interface TabClickOptions {
+  readonly foreground?: boolean;
+  readonly inputRoute?: "trusted" | "dom_event";
+}
+
+export interface TabTypeOptions {
+  readonly replace?: boolean;
+  readonly mode?: "insert_text" | "keystrokes";
+}
+
+export type TabScrollTarget =
+  | "viewport"
+  | { readonly kind: "viewport" }
+  | PageElementLocator
+  | string
+  | { readonly ref: string }
+  | null
+  | undefined;
+
+export interface TabScrollOptions {
+  readonly deltaX?: number;
+  readonly deltaY?: number;
+  readonly direction?: "up" | "down" | "left" | "right";
+  readonly amount?: number;
+  readonly foreground?: boolean;
+  readonly inputRoute?: "trusted" | "dom_event";
+}
+
+export interface TabActionResult {
+  readonly delivered: boolean;
+  readonly effect: "confirmed" | "unverifiable";
+  readonly deliveryMode: "background" | "foreground";
+  readonly tabId: string;
+  readonly windowId: number;
+  readonly action: string;
+  readonly target: Record<string, unknown>;
+  readonly message?: string;
+  readonly nextObservation?: string;
 }
 
 export interface AppHandle {
@@ -239,22 +412,47 @@ export interface TabHandle {
   readonly kind: "tab";
   readonly handleId: string;
   readonly tabId: string;
-  getState(options?: AXStateOptions): Promise<unknown>;
-  getScreenshot(options?: ScreenshotOptions): Promise<unknown>;
-  goto(url: string): Promise<unknown>;
-  waitFor(condition: unknown, options?: WaitForOptions): Promise<unknown>;
-  getByRole(role: string, options?: Record<string, unknown>): Promise<unknown>;
-  click(target: unknown): Promise<unknown>;
-  typeText(target: unknown, text: string, options?: Record<string, unknown>): Promise<unknown>;
-  scroll(target: unknown, options?: Record<string, unknown>): Promise<unknown>;
+  readonly windowId: number;
+  readonly url: string;
+  readonly title: string;
+  getState(options?: TabStateOptions): Promise<TabStateResult>;
+  getScreenshot(options?: TabScreenshotOptions): Promise<TabScreenshotResult>;
+  goto(url: string): Promise<TabNavigateResult>;
+  waitFor(
+    condition: TabCondition | TabWaitForPredicate,
+    options?: TabWaitForOptions,
+  ): Promise<TabStateResult>;
+  getByRole(
+    role: string,
+    options?: TabGetByRoleOptions,
+  ): Promise<PageElementLocator>;
+  click(
+    target: TabClickTarget,
+    options?: TabClickOptions,
+  ): Promise<TabActionResult>;
+  typeText(
+    target: PageElementLocator | string | { readonly ref: string },
+    text: string,
+    options?: TabTypeOptions,
+  ): Promise<TabActionResult>;
+  scroll(
+    target?: TabScrollTarget,
+    options?: TabScrollOptions,
+  ): Promise<TabActionResult>;
 }
 
 export interface BrowserHandle {
   readonly kind: "browser";
   readonly handleId: string;
-  readonly windowId: string | number;
-  listTabs(): Promise<unknown>;
-  getTab(target: string | TabTarget): Promise<TabHandle>;
+  readonly windowId: number;
+  readonly pid: number;
+  readonly appName: string;
+  readonly targetId: string;
+  readonly bundleId?: string;
+  listTabs(): Promise<readonly DiscoveredTabInfo[]>;
+  getTab(
+    target?: string | TabTarget,
+  ): Promise<TabHandle | AmbiguousTabResult>;
 }
 
 export interface CuaApi {
@@ -264,12 +462,16 @@ export interface CuaApi {
   listWindows(options?: ListWindowsOptions): Promise<readonly WindowInfo[]>;
   getApp(target: string | AppTarget): Promise<AppHandle | AmbiguousAppResult>;
   launch(bundleId: string, options?: LaunchAppOptions): Promise<AppHandle>;
-  getBrowser(target: string | BrowserTarget): Promise<BrowserHandle | unknown>;
-  getTab(target: string | TabTarget): Promise<TabHandle | unknown>;
-  prepareBrowser(
+  getBrowser(
     target: string | BrowserTarget,
-    options?: Record<string, unknown>,
-  ): Promise<unknown>;
+  ): Promise<BrowserHandle | AmbiguousAppResult | BrowserNeedsPrepareResult>;
+  getTab(
+    target: string | TabTarget,
+  ): Promise<TabHandle | AmbiguousTabResult>;
+  prepareBrowser(
+    target?: string | BrowserTarget | PrepareBrowserOptions | null,
+    options?: PrepareBrowserOptions,
+  ): Promise<BrowserHandle>;
 }
 
 export type WorkerRpcInvoker = (
@@ -404,31 +606,110 @@ function createAppHandle(
 
 function createTabHandle(
   rpc: WorkerRpcInvoker,
-  descriptor: { readonly handleId: string; readonly tabId: string },
+  descriptor: {
+    readonly handleId: string;
+    readonly tabId: string;
+    readonly windowId: number;
+    readonly url: string;
+    readonly title: string;
+  },
   markObserved: boolean,
 ): TabHandle {
-  const { handleId, tabId } = descriptor;
+  const { handleId, tabId, windowId } = descriptor;
+  let currentUrl = descriptor.url;
+  let currentTitle = descriptor.title;
+
+  const getState = async (options?: TabStateOptions): Promise<TabStateResult> => {
+    const state = markIfObserved(
+      await rpc("tab.getState", [handleId, options ?? {}]),
+    ) as TabStateResult;
+    currentUrl = state.url;
+    currentTitle = state.title;
+    return state;
+  };
+
+  const waitFor = async (
+    condition: TabCondition | TabWaitForPredicate,
+    options?: TabWaitForOptions,
+  ): Promise<TabStateResult> => {
+    if (typeof condition === "function") {
+      const timeoutMs = options?.timeoutMs ?? 10_000;
+      const intervalMs = Math.max(50, options?.intervalMs ?? 250);
+      const deadline = Date.now() + timeoutMs;
+
+      while (true) {
+        const state = await getState({
+          emit: false,
+          ...(options?.query !== undefined ? { query: options.query } : {}),
+          ...(options?.scopeRef !== undefined ? { scopeRef: options.scopeRef } : {}),
+        });
+        if (await condition(state)) {
+          if (options?.emit !== false) {
+            await rpc("tab.emitLatestState", [handleId, { emit: true }]);
+            attachObservedMarker(state);
+          }
+          return state;
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `WaitForTimeoutError: predicate was not satisfied within ${timeoutMs}ms on tab "${tabId}".`,
+          );
+        }
+        await delayMs(Math.min(intervalMs, Math.max(10, deadline - Date.now())));
+      }
+    }
+
+    const state = markIfObserved(
+      await rpc("tab.waitFor", [handleId, condition, options ?? {}]),
+    ) as TabStateResult;
+    currentUrl = state.url;
+    currentTitle = state.title;
+    return state;
+  };
+
   const handle: TabHandle = {
     kind: "tab",
     handleId,
     tabId,
-    getState: async (options?: AXStateOptions) =>
-      markIfObserved(await rpc("tab.getState", [handleId, options ?? {}])),
-    getScreenshot: async (options?: ScreenshotOptions) =>
-      markIfObserved(await rpc("tab.getScreenshot", [handleId, options ?? {}])),
-    goto: (url: string) => rpc("tab.goto", [handleId, url]),
-    waitFor: async (condition: unknown, options?: WaitForOptions) =>
-      markIfObserved(await rpc("tab.waitFor", [handleId, condition, options ?? {}])),
-    getByRole: (role: string, options?: Record<string, unknown>) =>
-      rpc("tab.getByRole", [handleId, role, options ?? {}]),
-    click: (target: unknown) => rpc("tab.click", [handleId, target]),
+    windowId,
+    get url() {
+      return currentUrl;
+    },
+    get title() {
+      return currentTitle;
+    },
+    getState,
+    getScreenshot: async (options?: TabScreenshotOptions) =>
+      markIfObserved(
+        await rpc("tab.getScreenshot", [handleId, options ?? {}]),
+      ) as TabScreenshotResult,
+    goto: async (url: string) => {
+      const result = (await rpc("tab.goto", [handleId, url])) as TabNavigateResult;
+      currentUrl = result.url;
+      return result;
+    },
+    waitFor,
+    getByRole: (role: string, options?: TabGetByRoleOptions) =>
+      rpc("tab.getByRole", [handleId, role, options ?? {}]) as Promise<PageElementLocator>,
+    click: (target: TabClickTarget, options?: TabClickOptions) =>
+      rpc("tab.click", [handleId, target, options ?? {}]) as Promise<TabActionResult>,
     typeText: (
-      target: unknown,
+      target: PageElementLocator | string | { readonly ref: string },
       text: string,
-      options?: Record<string, unknown>,
-    ) => rpc("tab.typeText", [handleId, target, text, options ?? {}]),
-    scroll: (target: unknown, options?: Record<string, unknown>) =>
-      rpc("tab.scroll", [handleId, target, options ?? {}]),
+      options?: TabTypeOptions,
+    ) =>
+      rpc("tab.typeText", [
+        handleId,
+        target,
+        text,
+        options ?? {},
+      ]) as Promise<TabActionResult>,
+    scroll: (target?: TabScrollTarget, options?: TabScrollOptions) =>
+      rpc("tab.scroll", [
+        handleId,
+        target ?? "viewport",
+        options ?? {},
+      ]) as Promise<TabActionResult>,
   };
 
   if (markObserved) {
@@ -440,32 +721,32 @@ function createTabHandle(
 
 function createBrowserHandle(
   rpc: WorkerRpcInvoker,
-  descriptor: { readonly handleId: string; readonly windowId: string | number },
+  descriptor: {
+    readonly handleId: string;
+    readonly windowId: number;
+    readonly pid: number;
+    readonly appName: string;
+    readonly targetId: string;
+    readonly bundleId?: string;
+  },
   markObserved: boolean,
 ): BrowserHandle {
-  const { handleId, windowId } = descriptor;
+  const { handleId, windowId, pid, appName, targetId, bundleId } = descriptor;
   const handle: BrowserHandle = {
     kind: "browser",
     handleId,
     windowId,
-    listTabs: () => rpc("browser.listTabs", [handleId]),
-    getTab: async (target: string | TabTarget) => {
-      const { value, observed } = unwrapObserved(
+    pid,
+    appName,
+    targetId,
+    ...(bundleId !== undefined ? { bundleId } : {}),
+    listTabs: () =>
+      rpc("browser.listTabs", [handleId]) as Promise<readonly DiscoveredTabInfo[]>,
+    getTab: async (target?: string | TabTarget) =>
+      hydrateHandle(
+        rpc,
         await rpc("browser.getTab", [handleId, target]),
-      );
-      const record = value as {
-        readonly __handleType?: string;
-        readonly handleId: string;
-        readonly tabId: string;
-      };
-      if (record && record.__handleType === "tab") {
-        return createTabHandle(rpc, record, observed);
-      }
-      if (observed && typeof value === "object" && value !== null) {
-        attachObservedMarker(value);
-      }
-      return value as TabHandle;
-    },
+      ) as TabHandle | AmbiguousTabResult,
   };
 
   if (markObserved) {
@@ -505,13 +786,22 @@ function hydrateHandle(rpc: WorkerRpcInvoker, rawValue: unknown): unknown {
   if (
     record["__handleType"] === "browser" &&
     typeof record["handleId"] === "string" &&
-    (typeof record["windowId"] === "string" || typeof record["windowId"] === "number")
+    typeof record["windowId"] === "number" &&
+    typeof record["pid"] === "number" &&
+    typeof record["appName"] === "string" &&
+    typeof record["targetId"] === "string"
   ) {
+    const bundleId =
+      typeof record["bundleId"] === "string" ? record["bundleId"] : undefined;
     return createBrowserHandle(
       rpc,
       {
         handleId: record["handleId"],
         windowId: record["windowId"],
+        pid: record["pid"],
+        appName: record["appName"],
+        targetId: record["targetId"],
+        ...(bundleId !== undefined ? { bundleId } : {}),
       },
       observed,
     );
@@ -519,13 +809,17 @@ function hydrateHandle(rpc: WorkerRpcInvoker, rawValue: unknown): unknown {
   if (
     record["__handleType"] === "tab" &&
     typeof record["handleId"] === "string" &&
-    typeof record["tabId"] === "string"
+    typeof record["tabId"] === "string" &&
+    typeof record["windowId"] === "number"
   ) {
     return createTabHandle(
       rpc,
       {
         handleId: record["handleId"],
         tabId: record["tabId"],
+        windowId: record["windowId"],
+        url: typeof record["url"] === "string" ? record["url"] : "",
+        title: typeof record["title"] === "string" ? record["title"] : "",
       },
       observed,
     );
@@ -554,13 +848,22 @@ export function createCuaApi(rpc: WorkerRpcInvoker): CuaApi {
     launch: async (bundleId: string, options?: LaunchAppOptions) =>
       hydrateHandle(rpc, await rpc("cua.launch", [bundleId, options ?? {}])) as AppHandle,
     getBrowser: async (target: string | BrowserTarget) =>
-      hydrateHandle(rpc, await rpc("cua.getBrowser", [target])),
+      hydrateHandle(rpc, await rpc("cua.getBrowser", [target])) as
+        | BrowserHandle
+        | AmbiguousAppResult
+        | BrowserNeedsPrepareResult,
     getTab: async (target: string | TabTarget) =>
-      hydrateHandle(rpc, await rpc("cua.getTab", [target])),
-    prepareBrowser: (
-      target: string | BrowserTarget,
-      options?: Record<string, unknown>,
-    ) => rpc("cua.prepareBrowser", [target, options ?? {}]),
+      hydrateHandle(rpc, await rpc("cua.getTab", [target])) as
+        | TabHandle
+        | AmbiguousTabResult,
+    prepareBrowser: async (
+      target?: string | BrowserTarget | PrepareBrowserOptions | null,
+      options?: PrepareBrowserOptions,
+    ) =>
+      hydrateHandle(
+        rpc,
+        await rpc("cua.prepareBrowser", [target, options]),
+      ) as BrowserHandle,
   });
 }
 
@@ -595,9 +898,9 @@ export function formatHelpGuide(
     lines.push(
       `- Browser tabs: cua.getBrowser(target), cua.getTab(target)${preparePart}`,
     );
-    lines.push("  browser.listTabs(), browser.getTab(target)");
+    lines.push("  browser.listTabs(), browser.getTab(target?)");
     lines.push(
-      "  tab.getState(opts?), tab.getScreenshot(opts?), tab.goto(url), tab.waitFor(cond, opts?), tab.getByRole(role, opts?), tab.click(target), tab.typeText(target, text, opts?), tab.scroll(target, opts?)",
+      "  tab.getState(opts?), tab.getScreenshot(opts?), tab.goto(url), tab.waitFor(cond, opts?), tab.getByRole(role, opts?), tab.click(target, opts?), tab.typeText(target, text, opts?), tab.scroll(target?, opts?)",
     );
   }
 

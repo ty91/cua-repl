@@ -10,6 +10,7 @@ import { ReplSession } from "../src/server/session.ts";
 function createStubDriver(): DriverBridge {
   const caps = createEmptyCapabilities();
   return {
+    sessionLabel: "test-smoke",
     connect: async () => caps,
     getCapabilities: () => caps,
     isConnected: () => false,

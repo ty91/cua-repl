@@ -4,15 +4,30 @@ import {
   type AppClickTarget,
   type AppTarget,
   type AXStateOptions,
+  type BrowserTarget,
   type InputActionOptions,
   type LaunchAppOptions,
   type ListAppsOptions,
   type ListWindowsOptions,
   type ObservationOptions,
+  type PageElementLocator,
+  type PrepareBrowserOptions,
   type PressKeyOptions,
   type ScreenshotOptions,
+  type TabClickOptions,
+  type TabClickTarget,
+  type TabCondition,
+  type TabGetByRoleOptions,
+  type TabScreenshotOptions,
+  type TabScrollOptions,
+  type TabScrollTarget,
+  type TabStateOptions,
+  type TabTarget,
+  type TabTypeOptions,
+  type TabWaitForOptions,
   type WaitForOptions,
 } from "../api/cua.ts";
+import { BrowserManager } from "../driver/browser.ts";
 import { CuaDriverClient, type DriverBridge } from "../driver/client.ts";
 import {
   fetchApps,
@@ -73,6 +88,7 @@ export class ReplSession {
   private readonly driver: DriverBridge;
   private readonly worker: WorkerHost;
   private readonly nativeApps: NativeAppManager;
+  private readonly browsers: BrowserManager;
   private hasShownGuide = false;
   private currentCellObservations: EmittedObservation[] = [];
 
@@ -88,9 +104,9 @@ export class ReplSession {
         ...(options.driverArgs !== undefined ? { args: options.driverArgs } : {}),
         metrics: this.metrics,
       });
-    this.nativeApps = new NativeAppManager(this.driver, (obs) =>
-      this.emitObservation(obs),
-    );
+    const emit = (obs: EmittedObservation) => this.emitObservation(obs);
+    this.nativeApps = new NativeAppManager(this.driver, emit);
+    this.browsers = new BrowserManager(this.driver, emit);
     this.worker = new WorkerHost(
       (method, params) => this.handleWorkerRpc(method, params),
       options.workerLimits,
@@ -186,6 +202,70 @@ export class ReplSession {
           String(params[1] ?? ""),
           asOptions<PressKeyOptions>(params[2]),
         );
+      case "cua.getBrowser":
+        return this.browsers.getBrowser(params[0] as string | BrowserTarget);
+      case "cua.prepareBrowser":
+        return this.browsers.prepareBrowser(
+          params[0] as string | BrowserTarget | PrepareBrowserOptions | null | undefined,
+          params[1] as PrepareBrowserOptions | undefined,
+        );
+      case "cua.getTab":
+        return this.browsers.getTabGlobal(params[0] as string | TabTarget);
+      case "browser.listTabs":
+        return this.browsers.listTabs(asHandleId(params[0]));
+      case "browser.getTab":
+        return this.browsers.getTabFromBrowser(
+          asHandleId(params[0]),
+          params[1] as string | TabTarget | undefined,
+        );
+      case "tab.getState":
+        return this.browsers.getTabState(
+          asHandleId(params[0]),
+          asOptions<TabStateOptions>(params[1]),
+        );
+      case "tab.emitLatestState":
+        return this.browsers.emitLatestTabState(
+          asHandleId(params[0]),
+          asOptions<ObservationOptions>(params[1]),
+        );
+      case "tab.getScreenshot":
+        return this.browsers.getTabScreenshot(
+          asHandleId(params[0]),
+          asOptions<TabScreenshotOptions>(params[1]),
+        );
+      case "tab.goto":
+        return this.browsers.goto(asHandleId(params[0]), String(params[1] ?? ""));
+      case "tab.waitFor":
+        return this.browsers.waitFor(
+          asHandleId(params[0]),
+          params[1] as TabCondition,
+          asOptions<TabWaitForOptions>(params[2]),
+        );
+      case "tab.getByRole":
+        return this.browsers.getByRole(
+          asHandleId(params[0]),
+          String(params[1] ?? ""),
+          asOptions<TabGetByRoleOptions>(params[2]),
+        );
+      case "tab.click":
+        return this.browsers.click(
+          asHandleId(params[0]),
+          params[1] as TabClickTarget,
+          asOptions<TabClickOptions>(params[2]),
+        );
+      case "tab.typeText":
+        return this.browsers.typeText(
+          asHandleId(params[0]),
+          params[1] as PageElementLocator | string | { readonly ref: string },
+          String(params[2] ?? ""),
+          asOptions<TabTypeOptions>(params[3]),
+        );
+      case "tab.scroll":
+        return this.browsers.scroll(
+          asHandleId(params[0]),
+          params[1] as TabScrollTarget,
+          asOptions<TabScrollOptions>(params[2]),
+        );
       default:
         throw new Error(`RPC method "${method}" is not implemented yet.`);
     }
@@ -204,6 +284,7 @@ export class ReplSession {
     const initializedContext = result.initializedContext;
     if (result.workerTerminated) {
       this.nativeApps.clear();
+      this.browsers.clear();
     }
     const observations = [
       ...this.currentCellObservations,
@@ -238,6 +319,7 @@ export class ReplSession {
   async reset(): Promise<void> {
     this.currentCellObservations = [];
     this.nativeApps.clear();
+    this.browsers.clear();
     await this.worker.reset();
     await this.driver.close();
   }
@@ -245,6 +327,7 @@ export class ReplSession {
   async close(): Promise<void> {
     this.currentCellObservations = [];
     this.nativeApps.clear();
+    this.browsers.clear();
     await this.worker.reset();
     await this.driver.close();
   }

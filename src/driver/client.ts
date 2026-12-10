@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -13,9 +14,11 @@ export interface DriverClientOptions {
   readonly command?: string;
   readonly args?: readonly string[];
   readonly metrics?: SessionMetrics;
+  readonly sessionLabel?: string;
 }
 
 export interface DriverBridge {
+  readonly sessionLabel: string;
   connect(): Promise<DriverCapabilities>;
   getCapabilities(): DriverCapabilities;
   isConnected(): boolean;
@@ -45,6 +48,7 @@ export function getResultText(result: CallToolResult): string {
 }
 
 export class CuaDriverClient implements DriverBridge {
+  readonly sessionLabel: string;
   private readonly command: string;
   private readonly args: readonly string[];
   private readonly metrics: SessionMetrics | undefined;
@@ -54,6 +58,7 @@ export class CuaDriverClient implements DriverBridge {
   private connectPromise: Promise<DriverCapabilities> | null = null;
 
   constructor(options: DriverClientOptions = {}) {
+    this.sessionLabel = options.sessionLabel ?? `cua-repl-${randomUUID().slice(0, 8)}`;
     this.command = options.command ?? "cua-driver";
     this.args = options.args ?? ["mcp"];
     this.metrics = options.metrics;
@@ -153,7 +158,12 @@ export class CuaDriverClient implements DriverBridge {
     this.capabilities = createEmptyCapabilities();
     if (client !== null) {
       if (canEndSession) {
-        await client.callTool({ name: "end_session", arguments: {} }).catch(() => {});
+        await client
+          .callTool({
+            name: "end_session",
+            arguments: { session: this.sessionLabel },
+          })
+          .catch(() => {});
       }
       await client.close().catch(() => {});
     }

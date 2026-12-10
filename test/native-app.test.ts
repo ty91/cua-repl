@@ -25,6 +25,7 @@ function createMockDriver(
   );
   let connected = false;
   return {
+    sessionLabel: "test-native",
     connect: async () => {
       connected = true;
       return caps;

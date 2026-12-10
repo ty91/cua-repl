@@ -246,6 +246,7 @@ async function inspectBrowserWindow(
   const result = await driver.callTool("get_browser_state", {
     pid: window.pid,
     window_id: window.windowId,
+    session: driver.sessionLabel,
   });
   const structured = getStructuredContent(result);
   if (!structured) {

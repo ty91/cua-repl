@@ -14,6 +14,7 @@ function createMockDriver(
   const caps = detectDriverCapabilities(toolNames.map((name) => ({ name })));
   let connected = false;
   return {
+    sessionLabel: "test-discovery",
     connect: async () => {
       connected = true;
       return caps;
