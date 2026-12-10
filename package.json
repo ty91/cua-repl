@@ -23,5 +23,6 @@
   "devDependencies": {
     "@types/node": "^24",
     "typescript": "^7.0.2"
-  }
+  },
+  "packageManager": "pnpm@11.10.0"
 }
