@@ -7,12 +7,23 @@ import {
   type AppDragOptions,
   type AppElementRefTarget,
   type AppHotkeyOptions,
+  type AppMoveCursorOptions,
   type AppRightClickOptions,
   type AppScrollOptions,
   type AppTarget,
   type AXStateOptions,
   type BrowserTarget,
+  type ClipboardReadOptions,
+  type ClipboardWritePayload,
   type CoordinateTarget,
+  type CreateDisplayOptions,
+  type DesktopClickOptions,
+  type DesktopHotkeyOptions,
+  type DesktopMoveCursorOptions,
+  type DesktopPressKeyOptions,
+  type DesktopScrollOptions,
+  type DesktopStateOptions,
+  type DesktopTypeTextOptions,
   type InputActionOptions,
   type InvokeMenuOptions,
   type LaunchAppOptions,
@@ -21,9 +32,11 @@ import {
   type ListWindowsOptions,
   type ObservationOptions,
   type PageElementLocator,
+  type ParseVisualRegionsOptions,
   type PrepareBrowserOptions,
   type PressKeyOptions,
   type ReadPageOptions,
+  type RelativePointTarget,
   type ScreenshotOptions,
   type SetValueOptions,
   type TabClickOptions,
@@ -50,9 +63,11 @@ import {
   type WaitForOptions,
   type WindowBounds,
   type ZoomCoordinateTarget,
+  type ZoomRegion,
 } from "../api/cua.ts";
 import { BrowserManager } from "../driver/browser.ts";
 import { CuaDriverClient, type DriverBridge } from "../driver/client.ts";
+import { DesktopManager } from "../driver/desktop.ts";
 import {
   fetchApps,
   fetchDesktopState,
@@ -113,6 +128,7 @@ export class ReplSession {
   private readonly worker: WorkerHost;
   private readonly nativeApps: NativeAppManager;
   private readonly browsers: BrowserManager;
+  private readonly desktop: DesktopManager;
   private hasShownGuide = false;
   private currentCellObservations: EmittedObservation[] = [];
 
@@ -131,6 +147,7 @@ export class ReplSession {
     const emit = (obs: EmittedObservation) => this.emitObservation(obs);
     this.nativeApps = new NativeAppManager(this.driver, emit);
     this.browsers = new BrowserManager(this.driver, emit);
+    this.desktop = new DesktopManager(this.driver, emit, this.nativeApps);
     this.worker = new WorkerHost(
       (method, params) => this.handleWorkerRpc(method, params),
       options.workerLimits,
@@ -290,6 +307,79 @@ export class ReplSession {
           asHandleId(params[0]),
           asOptions<ReadPageOptions>(params[1]),
         );
+      case "app.moveCursor":
+        return this.nativeApps.moveCursor(
+          asHandleId(params[0]),
+          Number(params[1]),
+          Number(params[2]),
+          asOptions<AppMoveCursorOptions>(params[3]),
+        );
+      case "app.zoom":
+        return this.nativeApps.zoom(
+          asHandleId(params[0]),
+          params[1] as ZoomRegion,
+          asOptions<ObservationOptions>(params[2]),
+        );
+      case "cua.parseVisualRegions":
+        return this.desktop.parseVisualRegions(
+          String(params[0] ?? ""),
+          asOptions<ParseVisualRegionsOptions>(params[1]),
+        );
+      case "desktop.getState":
+        return this.desktop.getDesktopState(asOptions<DesktopStateOptions>(params[0]));
+      case "desktop.getScreenSize":
+        return this.desktop.getScreenSize();
+      case "desktop.getCursorPosition":
+        return this.desktop.getCursorPosition();
+      case "desktop.moveCursor":
+        return this.desktop.moveCursor(
+          Number(params[0]),
+          Number(params[1]),
+          asOptions<DesktopMoveCursorOptions>(params[2]),
+        );
+      case "desktop.click":
+        return this.desktop.click(
+          params[0] as CoordinateTarget,
+          asOptions<DesktopClickOptions>(params[1]),
+        );
+      case "desktop.typeText":
+        return this.desktop.typeText(
+          String(params[0] ?? ""),
+          asOptions<DesktopTypeTextOptions>(params[1]),
+        );
+      case "desktop.pressKey":
+        return this.desktop.pressKey(
+          String(params[0] ?? ""),
+          asOptions<DesktopPressKeyOptions>(params[1]),
+        );
+      case "desktop.hotkey":
+        return this.desktop.hotkey(
+          params[0] as readonly string[],
+          asOptions<DesktopHotkeyOptions>(params[1]),
+        );
+      case "desktop.scroll":
+        return this.desktop.scroll(
+          params[0] as CoordinateTarget,
+          asOptions<DesktopScrollOptions>(params[1]),
+        );
+      case "desktop.drag":
+        return this.desktop.drag(
+          params[0] as CoordinateTarget,
+          params[1] as CoordinateTarget | RelativePointTarget,
+          asOptions<AppDragOptions>(params[2]),
+        );
+      case "displays.create":
+        return this.desktop.createDisplay(asOptions<CreateDisplayOptions>(params[0]));
+      case "displays.list":
+        return this.desktop.listDisplays();
+      case "displays.remove":
+        return this.desktop.removeDisplay(Number(params[0]));
+      case "clipboard.read":
+        return this.desktop.readClipboard(asOptions<ClipboardReadOptions>(params[0]));
+      case "clipboard.write":
+        return this.desktop.writeClipboard(
+          asOptions<ClipboardWritePayload>(params[0]),
+        );
       case "cua.getBrowser":
         return this.browsers.getBrowser(params[0] as string | BrowserTarget);
       case "cua.prepareBrowser":
@@ -427,6 +517,7 @@ export class ReplSession {
     if (result.workerTerminated) {
       this.nativeApps.clear();
       this.browsers.clear();
+      this.desktop.clear();
     }
     const observations = [
       ...this.currentCellObservations,
@@ -462,6 +553,7 @@ export class ReplSession {
     this.currentCellObservations = [];
     this.nativeApps.clear();
     this.browsers.clear();
+    this.desktop.clear();
     await this.worker.reset();
     await this.driver.close();
   }
@@ -470,6 +562,7 @@ export class ReplSession {
     this.currentCellObservations = [];
     this.nativeApps.clear();
     this.browsers.clear();
+    this.desktop.clear();
     await this.worker.reset();
     await this.driver.close();
   }

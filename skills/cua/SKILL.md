@@ -48,6 +48,8 @@ Call `await cua.help()` inside a cell whenever you want to re-check live driver 
 - `await app.bringToFront()` · `await app.setFrame({ x, y, width, height })` · `await app.kill()` — Explicitly activate, move/resize (invalidates prior screenshots), or terminate the app process (closes the handle).
 - `await app.verifyState(expect, { stableSamples?, timeoutMs?, includeScreenshot?, emit? })` — Deterministically evaluates 1-8 window/element predicates (`satisfied` / `unsatisfied` / `unknown`; `unknown` never implies `satisfied: true`).
 - `await app.readPage({ action: "get_text" | "query_dom", cssSelector?, attributes?, emit? })` — Read-only legacy browser compatibility path for Safari, Firefox, WKWebView, Tauri, or Electron windows not covered by `browser_*`.
+- `await app.moveCursor(x, y, { cursorId? })` — Moves the agent cursor overlay to window screenshot coordinates (and triggers background hover where supported).
+- `await app.zoom({ x1, y1, x2, y2 }, { emit? })` — Captures a cropped zoom image of the window region and activates `{ fromZoom: true, x, y }` coordinates for `app.click`, `app.typeText`, and `app.drag` until the next screenshot or frame change.
 
 ```js
 // Cell 1: acquire handle + initial AX state
@@ -111,6 +113,17 @@ await tab.typeText(input, "테스트", { replace: true });
 await tab.click(submit);
 await tab.waitFor("Result: 테스트", { timeoutMs: 5000 });
 ```
+
+## Desktop, Displays, Vision & Clipboard
+
+- `await cua.desktop.getState({ maxDimension?, emit? })` — Full-display PNG capture returning `{ captureId, width, height, originalWidth?, originalHeight?, screenWidth?, screenHeight?, scale }` (`dcap_*`, separate from window `cap_*`).
+- `await cua.desktop.getScreenSize()` · `await cua.desktop.getCursorPosition()` — Logical screen size / scale and current OS cursor position in screen points.
+- `await cua.desktop.moveCursor(x, y, { foreground?, cursorId?, overlayOnly? })` — Moves the real OS pointer in desktop coordinates (or only the agent cursor overlay with `{ overlayOnly: true }`).
+- `await cua.desktop.click({ captureId, x, y }, opts?)` · `typeText(text, opts?)` · `pressKey(key, opts?)` · `hotkey(keys, opts?)` · `scroll({ captureId, x, y }, opts)` · `drag(from, to, opts?)` — Desktop-scoped input using `dcap_*` captures.
+- `await cua.parseVisualRegions(captureId, { kinds?, maxRegions?, minConfidence?, emit? })` — Parses registered window (`cap_*`) or desktop (`dcap_*`) captures into text/icon regions.
+- `await cua.displays.create({ width?, height?, name? })` · `list()` · `remove(displayId)` — Manages session-owned virtual displays (`1:1` non-Retina, auto-cleaned on session end/reset).
+- `await cua.clipboard.read({ includeText? })` — Lists clipboard types (`includeText` defaults to `false` for privacy).
+- `await cua.clipboard.write({ text | imagePath | filePath })` — Sets the system clipboard with exactly one payload.
 
 ## Rules & Recovery
 

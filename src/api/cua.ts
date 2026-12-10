@@ -315,6 +315,215 @@ export interface VerifyStateResult {
   readonly raw?: Readonly<Record<string, unknown>>;
 }
 
+export interface ZoomRegion {
+  readonly x1: number;
+  readonly y1: number;
+  readonly x2: number;
+  readonly y2: number;
+}
+
+export interface ZoomResult {
+  readonly windowId: number;
+  readonly pid: number;
+  readonly appName: string;
+  readonly region: ZoomRegion;
+  readonly width: number;
+  readonly height: number;
+  readonly mimeType: string;
+  readonly fromZoomReady: true;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface AppMoveCursorOptions {
+  readonly cursorId?: string;
+}
+
+export interface DesktopStateOptions extends ObservationOptions {
+  readonly maxDimension?: number;
+}
+
+export interface DesktopScreenshotResult {
+  readonly captureId: string;
+  readonly width: number;
+  readonly height: number;
+  readonly originalWidth?: number;
+  readonly originalHeight?: number;
+  readonly screenWidth?: number;
+  readonly screenHeight?: number;
+  readonly scale: number;
+  readonly mimeType: string;
+}
+
+export interface ScreenSizeResult {
+  readonly width: number;
+  readonly height: number;
+  readonly scale: number;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface CursorPositionResult {
+  readonly x: number;
+  readonly y: number;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface DesktopMoveCursorOptions {
+  readonly foreground?: boolean;
+  readonly cursorId?: string;
+  readonly overlayOnly?: boolean;
+}
+
+export interface DesktopClickOptions {
+  readonly button?: "left" | "right" | "middle";
+  readonly count?: number;
+  readonly modifiers?: readonly string[];
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface DesktopTypeTextOptions {
+  readonly delayMs?: number;
+  readonly literal?: boolean;
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface DesktopPressKeyOptions {
+  readonly modifiers?: readonly string[];
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface DesktopHotkeyOptions {
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface DesktopScrollOptions {
+  readonly direction: "up" | "down" | "left" | "right";
+  readonly amount?: number;
+  readonly by?: "line" | "page";
+  readonly foreground?: boolean;
+  readonly postActionWait?: "default" | "none";
+}
+
+export interface DesktopActionResult {
+  readonly delivered: boolean;
+  readonly effect: "confirmed" | "unverifiable";
+  readonly deliveryMode: "background" | "foreground";
+  readonly action: string;
+  readonly target: Record<string, unknown>;
+  readonly message?: string;
+  readonly nextObservation?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface ParseVisualRegionsOptions extends ObservationOptions {
+  readonly kinds?: readonly ("text" | "icon")[];
+  readonly maxRegions?: number;
+  readonly minConfidence?: number;
+}
+
+export interface VisualRegionsResult {
+  readonly captureId: string;
+  readonly regions: readonly Readonly<Record<string, unknown>>[];
+  readonly count: number;
+  readonly raw?: Readonly<Record<string, unknown>>;
+}
+
+export interface CreateDisplayOptions {
+  readonly width?: number;
+  readonly height?: number;
+  readonly name?: string;
+}
+
+export interface VirtualDisplayInfo {
+  readonly displayId: number;
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface RemoveDisplayResult {
+  readonly removed: boolean;
+  readonly displayId: number;
+  readonly message?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface ClipboardReadOptions {
+  readonly includeText?: boolean;
+}
+
+export interface ClipboardReadResult {
+  readonly types: readonly string[];
+  readonly text?: string;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface ClipboardWritePayload {
+  readonly text?: string;
+  readonly imagePath?: string;
+  readonly filePath?: string;
+}
+
+export interface ClipboardWriteResult {
+  readonly written: boolean;
+  readonly kind: "text" | "image" | "file";
+  readonly types: readonly string[];
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+export interface DesktopApi {
+  getState(options?: DesktopStateOptions): Promise<DesktopScreenshotResult>;
+  getScreenSize(): Promise<ScreenSizeResult>;
+  getCursorPosition(): Promise<CursorPositionResult>;
+  moveCursor(
+    x: number,
+    y: number,
+    options?: DesktopMoveCursorOptions,
+  ): Promise<DesktopActionResult>;
+  click(
+    target: CoordinateTarget,
+    options?: DesktopClickOptions,
+  ): Promise<DesktopActionResult>;
+  typeText(
+    text: string,
+    options?: DesktopTypeTextOptions,
+  ): Promise<DesktopActionResult>;
+  pressKey(
+    key: string,
+    options?: DesktopPressKeyOptions,
+  ): Promise<DesktopActionResult>;
+  hotkey(
+    keys: readonly string[],
+    options?: DesktopHotkeyOptions,
+  ): Promise<DesktopActionResult>;
+  scroll(
+    target: CoordinateTarget,
+    options: DesktopScrollOptions,
+  ): Promise<DesktopActionResult>;
+  drag(
+    from: CoordinateTarget,
+    to: CoordinateTarget | RelativePointTarget,
+    options?: AppDragOptions,
+  ): Promise<DesktopActionResult>;
+}
+
+export interface DisplaysApi {
+  create(options?: CreateDisplayOptions): Promise<VirtualDisplayInfo>;
+  list(): Promise<readonly VirtualDisplayInfo[]>;
+  remove(displayId: number): Promise<RemoveDisplayResult>;
+}
+
+export interface ClipboardApi {
+  read(options?: ClipboardReadOptions): Promise<ClipboardReadResult>;
+  write(payload: ClipboardWritePayload): Promise<ClipboardWriteResult>;
+}
+
 export interface ReadPageOptions extends ObservationOptions {
   readonly action: "get_text" | "query_dom";
   readonly cssSelector?: string;
@@ -641,6 +850,15 @@ export interface AppHandle {
     options?: VerifyStateOptions,
   ): Promise<VerifyStateResult>;
   readPage(options: ReadPageOptions): Promise<ReadPageResult>;
+  moveCursor(
+    x: number,
+    y: number,
+    options?: AppMoveCursorOptions,
+  ): Promise<NativeActionResult>;
+  zoom(
+    region: ZoomRegion,
+    options?: ObservationOptions,
+  ): Promise<ZoomResult>;
 }
 
 export interface TabHandle {
@@ -744,6 +962,13 @@ export interface CuaApi {
     target?: string | BrowserTarget | PrepareBrowserOptions | null,
     options?: PrepareBrowserOptions,
   ): Promise<BrowserHandle>;
+  parseVisualRegions(
+    captureId: string,
+    options?: ParseVisualRegionsOptions,
+  ): Promise<VisualRegionsResult>;
+  readonly desktop: DesktopApi;
+  readonly displays: DisplaysApi;
+  readonly clipboard: ClipboardApi;
 }
 
 export type WorkerRpcInvoker = (
@@ -942,6 +1167,21 @@ function createAppHandle(
       markIfObserved(
         await rpc("app.readPage", [handleId, options]),
       ) as ReadPageResult,
+    moveCursor: (
+      x: number,
+      y: number,
+      options?: AppMoveCursorOptions,
+    ) =>
+      rpc("app.moveCursor", [
+        handleId,
+        x,
+        y,
+        options ?? {},
+      ]) as Promise<NativeActionResult>,
+    zoom: async (region: ZoomRegion, options?: ObservationOptions) =>
+      markIfObserved(
+        await rpc("app.zoom", [handleId, region, options ?? {}]),
+      ) as ZoomResult,
   };
 
   if (markObserved) {
@@ -1264,6 +1504,63 @@ export function createCuaApi(rpc: WorkerRpcInvoker): CuaApi {
         rpc,
         await rpc("cua.prepareBrowser", [target, options]),
       ) as BrowserHandle,
+    parseVisualRegions: async (
+      captureId: string,
+      options?: ParseVisualRegionsOptions,
+    ) =>
+      markIfObserved(
+        await rpc("cua.parseVisualRegions", [captureId, options ?? {}]),
+      ) as VisualRegionsResult,
+    desktop: Object.freeze({
+      getState: async (options?: DesktopStateOptions) =>
+        markIfObserved(
+          await rpc("desktop.getState", [options ?? {}]),
+        ) as DesktopScreenshotResult,
+      getScreenSize: async () =>
+        (await rpc("desktop.getScreenSize", [])) as ScreenSizeResult,
+      getCursorPosition: async () =>
+        (await rpc("desktop.getCursorPosition", [])) as CursorPositionResult,
+      moveCursor: (
+        x: number,
+        y: number,
+        options?: DesktopMoveCursorOptions,
+      ) =>
+        rpc("desktop.moveCursor", [
+          x,
+          y,
+          options ?? {},
+        ]) as Promise<DesktopActionResult>,
+      click: (target: CoordinateTarget, options?: DesktopClickOptions) =>
+        rpc("desktop.click", [target, options ?? {}]) as Promise<DesktopActionResult>,
+      typeText: (text: string, options?: DesktopTypeTextOptions) =>
+        rpc("desktop.typeText", [text, options ?? {}]) as Promise<DesktopActionResult>,
+      pressKey: (key: string, options?: DesktopPressKeyOptions) =>
+        rpc("desktop.pressKey", [key, options ?? {}]) as Promise<DesktopActionResult>,
+      hotkey: (keys: readonly string[], options?: DesktopHotkeyOptions) =>
+        rpc("desktop.hotkey", [keys, options ?? {}]) as Promise<DesktopActionResult>,
+      scroll: (target: CoordinateTarget, options: DesktopScrollOptions) =>
+        rpc("desktop.scroll", [target, options]) as Promise<DesktopActionResult>,
+      drag: (
+        from: CoordinateTarget,
+        to: CoordinateTarget | RelativePointTarget,
+        options?: AppDragOptions,
+      ) =>
+        rpc("desktop.drag", [from, to, options ?? {}]) as Promise<DesktopActionResult>,
+    }),
+    displays: Object.freeze({
+      create: async (options?: CreateDisplayOptions) =>
+        (await rpc("displays.create", [options ?? {}])) as VirtualDisplayInfo,
+      list: async () =>
+        (await rpc("displays.list", [])) as readonly VirtualDisplayInfo[],
+      remove: async (displayId: number) =>
+        (await rpc("displays.remove", [displayId])) as RemoveDisplayResult,
+    }),
+    clipboard: Object.freeze({
+      read: async (options?: ClipboardReadOptions) =>
+        (await rpc("clipboard.read", [options ?? {}])) as ClipboardReadResult,
+      write: async (payload: ClipboardWritePayload) =>
+        (await rpc("clipboard.write", [payload])) as ClipboardWriteResult,
+    }),
   });
 }
 
@@ -1304,6 +1601,8 @@ export function formatHelpGuide(
     if (hasTool("kill_app")) extendedNative.push("app.kill()");
     if (hasTool("verify_state")) extendedNative.push("app.verifyState(expect, opts?)");
     if (hasTool("page")) extendedNative.push("app.readPage(opts)");
+    if (hasTool("move_cursor")) extendedNative.push("app.moveCursor(x, y, opts?)");
+    if (hasTool("zoom")) extendedNative.push("app.zoom({ x1, y1, x2, y2 }, opts?)");
     if (extendedNative.length > 0) {
       lines.push(`  ${extendedNative.join(", ")}`);
     }
@@ -1339,6 +1638,29 @@ export function formatHelpGuide(
     if (extendedBrowser.length > 0) {
       lines.push(`  ${extendedBrowser.join(", ")}`);
     }
+  }
+
+  const hasToolGlobal = (name: string) =>
+    !capabilities || capabilities.availableTools.has(name);
+  const desktopParts: string[] = [];
+  if (hasToolGlobal("get_desktop_state")) desktopParts.push("cua.desktop.getState(opts?)");
+  if (hasToolGlobal("get_screen_size")) desktopParts.push("cua.desktop.getScreenSize()");
+  if (hasToolGlobal("get_cursor_position")) desktopParts.push("cua.desktop.getCursorPosition()");
+  if (hasToolGlobal("move_cursor")) desktopParts.push("cua.desktop.moveCursor(x, y, opts?)");
+  if (hasToolGlobal("click")) {
+    desktopParts.push("cua.desktop.click/typeText/pressKey/hotkey/scroll/drag(...)");
+  }
+  if (hasToolGlobal("parse_visual_regions")) {
+    desktopParts.push("cua.parseVisualRegions(captureId, opts?)");
+  }
+  if (desktopParts.length > 0) {
+    lines.push(`- Desktop & Vision: ${desktopParts.join(", ")}`);
+  }
+  if (hasToolGlobal("agent_display")) {
+    lines.push("- Displays: cua.displays.create(opts?), cua.displays.list(), cua.displays.remove(displayId)");
+  }
+  if (hasToolGlobal("clipboard_read") || hasToolGlobal("clipboard_write")) {
+    lines.push("- Clipboard: cua.clipboard.read({ includeText? }), cua.clipboard.write({ text | imagePath | filePath })");
   }
 
   lines.push(

@@ -10,6 +10,7 @@ import type {
   AppDragOptions,
   AppElementRefTarget,
   AppHotkeyOptions,
+  AppMoveCursorOptions,
   AppRightClickOptions,
   AppScrollOptions,
   AppTarget,
@@ -33,6 +34,8 @@ import type {
   WindowBounds,
   WindowInfo,
   ZoomCoordinateTarget,
+  ZoomRegion,
+  ZoomResult,
 } from "../api/cua.ts";
 import type { EmittedObservation } from "../worker/protocol.ts";
 import {
@@ -497,6 +500,14 @@ export class NativeAppManager {
     handle.activeZoom = active;
   }
 
+  hasCapture(captureId: string): boolean {
+    return this.captures.has(captureId);
+  }
+
+  getDriverCaptureId(captureId: string): string | undefined {
+    return this.captures.get(captureId)?.driverCaptureId;
+  }
+
   private async ensureToolAvailable(toolName: string): Promise<void> {
     const caps = await this.driver.connect();
     if (!caps.availableTools.has(toolName)) {
@@ -530,6 +541,18 @@ export class NativeAppManager {
     handle: ManagedAppWindow,
     target: CoordinateTarget,
   ): CapturedScreenshot {
+    if (target.captureId.startsWith("dcap_")) {
+      throw new NativeAppError(
+        "CaptureScopeMismatchError",
+        `Capture "${target.captureId}" belongs to the desktop, not window ${handle.windowId} (${handle.appName}). Take a window screenshot with app.getScreenshot().`,
+      );
+    }
+    if (target.captureId.startsWith("tcap_")) {
+      throw new NativeAppError(
+        "CaptureScopeMismatchError",
+        `Capture "${target.captureId}" belongs to a browser tab, not native window ${handle.windowId} (${handle.appName}). Take a window screenshot with app.getScreenshot().`,
+      );
+    }
     const cap = this.captures.get(target.captureId);
     if (!cap) {
       throw new NativeAppError(
@@ -2274,6 +2297,163 @@ export class NativeAppManager {
         kind: "text",
         label: "page",
         text: formatReadPageText(result),
+      });
+      return { __cuaObserved: true, data: result };
+    }
+
+    return result;
+  }
+
+  async moveCursor(
+    handleId: string,
+    x: number,
+    y: number,
+    options: AppMoveCursorOptions = {},
+  ): Promise<NativeActionResult> {
+    await this.ensureToolAvailable("move_cursor");
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new NativeAppError(
+        "InvalidCoordinateError",
+        `app.moveCursor() requires finite x and y coordinates, received (${x}, ${y}).`,
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    await this.ensureWindowAlive(handle);
+
+    const args: Record<string, unknown> = {
+      target: {
+        kind: "window",
+        pid: handle.pid,
+        window_id: handle.windowId,
+      },
+      scope: "window",
+      x,
+      y,
+      session: this.driver.sessionLabel,
+    };
+    if (options.cursorId !== undefined) {
+      args["cursor_id"] = options.cursorId;
+    }
+
+    const res = await this.driver.callTool("move_cursor", args);
+    return this.interpretActionResult(
+      handle,
+      "moveCursor",
+      "background",
+      { windowId: handle.windowId, x, y },
+      res,
+      "app.getAXState() or app.getScreenshot()",
+    );
+  }
+
+  async zoom(
+    handleId: string,
+    region: ZoomRegion,
+    options: ObservationOptions = {},
+  ): Promise<
+    | ZoomResult
+    | { readonly __cuaObserved: true; readonly data: ZoomResult }
+  > {
+    await this.ensureToolAvailable("zoom");
+    if (
+      !region ||
+      !Number.isFinite(region.x1) ||
+      !Number.isFinite(region.y1) ||
+      !Number.isFinite(region.x2) ||
+      !Number.isFinite(region.y2) ||
+      region.x2 <= region.x1 ||
+      region.y2 <= region.y1
+    ) {
+      throw new NativeAppError(
+        "InvalidZoomRegionError",
+        "app.zoom() requires finite { x1, y1, x2, y2 } with x2 > x1 and y2 > y1.",
+      );
+    }
+    const handle = this.getHandleOrThrow(handleId);
+    await this.ensureWindowAlive(handle);
+
+    const res = await this.driver.callTool("zoom", {
+      pid: handle.pid,
+      window_id: handle.windowId,
+      x1: region.x1,
+      y1: region.y1,
+      x2: region.x2,
+      y2: region.y2,
+      session: this.driver.sessionLabel,
+    });
+    const refusal = extractRefusal(res);
+    if (refusal.refused) {
+      if (isWindowIdentityFailure(refusal.code, refusal.message)) {
+        this.markHandleClosed(handle, refusal.code ?? "window not found");
+        throw new NativeAppError(
+          "WindowClosedError",
+          `Window ${handle.windowId} (${handle.appName}, pid ${handle.pid}) is no longer available. Re-select with cua.getApp().`,
+        );
+      }
+      throw new NativeAppError(
+        "ZoomError",
+        `app.zoom() failed on window ${handle.windowId} (${handle.appName}, pid ${handle.pid}) (${refusal.code ?? "refused"}): ${refusal.message}`,
+      );
+    }
+
+    const image = extractImageBlock(res);
+    if (!image) {
+      throw new NativeAppError(
+        "ZoomUnavailableError",
+        `Driver did not return a zoomed image for window ${handle.windowId} (${handle.appName}, pid ${handle.pid}).`,
+      );
+    }
+
+    const structured = getStructuredContent(res) ?? {};
+    const width =
+      typeof structured["width"] === "number"
+        ? structured["width"]
+        : typeof structured["zoom_width"] === "number"
+          ? structured["zoom_width"]
+          : typeof structured["screenshot_width"] === "number"
+            ? structured["screenshot_width"]
+            : 0;
+    const height =
+      typeof structured["height"] === "number"
+        ? structured["height"]
+        : typeof structured["zoom_height"] === "number"
+          ? structured["zoom_height"]
+          : typeof structured["screenshot_height"] === "number"
+            ? structured["screenshot_height"]
+            : 0;
+    const details = extractActionDetails(structured);
+
+    handle.activeZoom = true;
+
+    const result: ZoomResult = {
+      windowId: handle.windowId,
+      pid: handle.pid,
+      appName: handle.appName,
+      region: {
+        x1: region.x1,
+        y1: region.y1,
+        x2: region.x2,
+        y2: region.y2,
+      },
+      width,
+      height,
+      mimeType: image.mimeType,
+      fromZoomReady: true,
+      ...(details !== undefined ? { details } : {}),
+    };
+
+    if (options.emit !== false) {
+      this.emit({
+        kind: "text",
+        label: "zoom",
+        text: `zoom window=${handle.windowId} (${handle.appName}) region=(${region.x1},${region.y1})-(${region.x2},${region.y2}) ${width}x${height} (${image.mimeType}) — pass { fromZoom: true, x, y } to click/typeText/drag`,
+      });
+      this.emit({
+        kind: "image",
+        image: {
+          mimeType: image.mimeType,
+          dataBase64: image.dataBase64,
+        },
       });
       return { __cuaObserved: true, data: result };
     }
