@@ -1,0 +1,139 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import {
+  createEmptyCapabilities,
+  detectDriverCapabilities,
+  type DriverCapabilities,
+  type DriverToolInfo,
+} from "./capabilities.ts";
+import type { SessionMetrics } from "../telemetry/metrics.ts";
+
+export interface DriverClientOptions {
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly metrics?: SessionMetrics;
+}
+
+export interface DriverBridge {
+  connect(): Promise<DriverCapabilities>;
+  getCapabilities(): DriverCapabilities;
+  isConnected(): boolean;
+  callTool(name: string, args: Record<string, unknown>): Promise<CallToolResult>;
+  close(): Promise<void>;
+}
+
+export class CuaDriverClient implements DriverBridge {
+  private readonly command: string;
+  private readonly args: readonly string[];
+  private readonly metrics: SessionMetrics | undefined;
+  private client: Client | null = null;
+  private transport: StdioClientTransport | null = null;
+  private capabilities: DriverCapabilities = createEmptyCapabilities();
+  private connectPromise: Promise<DriverCapabilities> | null = null;
+
+  constructor(options: DriverClientOptions = {}) {
+    this.command = options.command ?? "cua-driver";
+    this.args = options.args ?? ["mcp"];
+    this.metrics = options.metrics;
+  }
+
+  isConnected(): boolean {
+    return this.client !== null;
+  }
+
+  getCapabilities(): DriverCapabilities {
+    return this.capabilities;
+  }
+
+  async connect(): Promise<DriverCapabilities> {
+    if (this.client !== null) {
+      return this.capabilities;
+    }
+    if (this.connectPromise !== null) {
+      return this.connectPromise;
+    }
+
+    this.connectPromise = this.performConnect();
+    try {
+      return await this.connectPromise;
+    } finally {
+      this.connectPromise = null;
+    }
+  }
+
+  private async performConnect(): Promise<DriverCapabilities> {
+    const transport = new StdioClientTransport({
+      command: this.command,
+      args: [...this.args],
+      stderr: "pipe",
+    });
+    const client = new Client(
+      {
+        name: "cua-repl",
+        version: "0.1.0",
+      },
+      {
+        capabilities: {},
+      },
+    );
+
+    await client.connect(transport);
+    const listed = await client.listTools();
+    const tools: DriverToolInfo[] = listed.tools.map((tool) =>
+      tool.description === undefined
+        ? { name: tool.name }
+        : { name: tool.name, description: tool.description },
+    );
+
+    this.transport = transport;
+    this.client = client;
+    this.capabilities = detectDriverCapabilities(tools);
+    return this.capabilities;
+  }
+
+  async callTool(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<CallToolResult> {
+    if (this.client === null) {
+      await this.connect();
+    }
+    const startedAtMs = Date.now();
+    try {
+      const result = (await this.client!.callTool({
+        name,
+        arguments: args,
+      })) as CallToolResult;
+      this.metrics?.recordDriverCall({
+        toolName: name,
+        startedAtMs,
+        durationMs: Math.max(0, Date.now() - startedAtMs),
+        ok: result.isError !== true,
+      });
+      return result;
+    } catch (error) {
+      this.metrics?.recordDriverCall({
+        toolName: name,
+        startedAtMs,
+        durationMs: Math.max(0, Date.now() - startedAtMs),
+        ok: false,
+      });
+      throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    const transport = this.transport;
+    const client = this.client;
+    this.transport = null;
+    this.client = null;
+    this.capabilities = createEmptyCapabilities();
+    if (client !== null) {
+      await client.close().catch(() => {});
+    }
+    if (transport !== null) {
+      await transport.close().catch(() => {});
+    }
+  }
+}
