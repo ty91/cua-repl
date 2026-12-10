@@ -23,6 +23,27 @@ export interface DriverBridge {
   close(): Promise<void>;
 }
 
+export function getStructuredContent(
+  result: CallToolResult,
+): Record<string, unknown> | null {
+  const candidate = (result as { readonly structuredContent?: unknown })
+    .structuredContent;
+  if (typeof candidate === "object" && candidate !== null && !Array.isArray(candidate)) {
+    return candidate as Record<string, unknown>;
+  }
+  return null;
+}
+
+export function getResultText(result: CallToolResult): string {
+  const parts: string[] = [];
+  for (const item of result.content) {
+    if (item.type === "text" && typeof item.text === "string") {
+      parts.push(item.text);
+    }
+  }
+  return parts.join("\n");
+}
+
 export class CuaDriverClient implements DriverBridge {
   private readonly command: string;
   private readonly args: readonly string[];
@@ -126,10 +147,14 @@ export class CuaDriverClient implements DriverBridge {
   async close(): Promise<void> {
     const transport = this.transport;
     const client = this.client;
+    const canEndSession = this.capabilities.sessionLifecycle;
     this.transport = null;
     this.client = null;
     this.capabilities = createEmptyCapabilities();
     if (client !== null) {
+      if (canEndSession) {
+        await client.callTool({ name: "end_session", arguments: {} }).catch(() => {});
+      }
       await client.close().catch(() => {});
     }
     if (transport !== null) {

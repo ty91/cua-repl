@@ -1,7 +1,7 @@
 import { parentPort } from "node:worker_threads";
 import { inspect } from "node:util";
 import vm from "node:vm";
-import { createCuaApi } from "../api/cua.ts";
+import { createCuaApi, OBSERVED_MARKER } from "../api/cua.ts";
 import type {
   EmittedObservation,
   EvalResponseMessage,
@@ -127,12 +127,19 @@ async function handleEval(id: number, source: string): Promise<void> {
       bindingKinds.set(binding.name, binding.kind);
     }
 
+    const isObservedReturn =
+      outcome.hasValue &&
+      typeof outcome.value === "object" &&
+      outcome.value !== null &&
+      OBSERVED_MARKER in (outcome.value as object);
+    const shouldReturnValue = outcome.hasValue && !isObservedReturn;
+
     const response: EvalResponseMessage = {
       type: "eval_response",
       id,
       ok: true,
-      hasValue: outcome.hasValue,
-      ...(outcome.hasValue ? { valueText: formatArg(outcome.value) } : {}),
+      hasValue: shouldReturnValue,
+      ...(shouldReturnValue ? { valueText: formatArg(outcome.value) } : {}),
       logs: activeLogs,
       observations: activeObservations,
     };

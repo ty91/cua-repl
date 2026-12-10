@@ -2,6 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
+  estimateBase64Bytes,
+  truncateUtf8,
+  type OutputLimits,
+} from "./limits.ts";
+import {
   ReplSession,
   type CellExecutionOutput,
   type ReplSessionOptions,
@@ -12,8 +17,27 @@ export interface CuaReplServerBundle {
   readonly session: ReplSession;
 }
 
-function formatCellResult(output: CellExecutionOutput): CallToolResult {
+export function formatCellResult(
+  output: CellExecutionOutput,
+  limits: OutputLimits,
+): CallToolResult {
   const content: CallToolResult["content"] = [];
+  let remainingTextBytes = limits.maxTotalTextBytes;
+  let emittedImages = 0;
+
+  const pushTextBlock = (rawText: string) => {
+    if (remainingTextBytes <= 0) {
+      return;
+    }
+    const blockCap = Math.min(limits.maxTextBlockBytes, remainingTextBytes);
+    const { text } = truncateUtf8(rawText, blockCap);
+    remainingTextBytes -= Buffer.byteLength(text, "utf8");
+    content.push({
+      type: "text",
+      text,
+    });
+  };
+
   const headerLines: string[] = [];
 
   if (output.initializedContext) {
@@ -33,19 +57,28 @@ function formatCellResult(output: CellExecutionOutput): CallToolResult {
   }
 
   if (headerLines.length > 0) {
-    content.push({
-      type: "text",
-      text: headerLines.join("\n\n"),
-    });
+    pushTextBlock(headerLines.join("\n\n"));
   }
 
   for (const obs of output.observations) {
     if (obs.kind === "text" && obs.text !== undefined) {
-      content.push({
-        type: "text",
-        text: obs.label ? `[${obs.label}]\n${obs.text}` : obs.text,
-      });
+      const formatted = obs.label ? `[${obs.label}]\n${obs.text}` : obs.text;
+      pushTextBlock(formatted);
     } else if (obs.kind === "image" && obs.image !== undefined) {
+      if (emittedImages >= limits.maxImagesPerCell) {
+        pushTextBlock(
+          `[image omitted: exceeded limit of ${limits.maxImagesPerCell} images per cell]`,
+        );
+        continue;
+      }
+      const imageBytes = estimateBase64Bytes(obs.image.dataBase64);
+      if (imageBytes > limits.maxImageBytes) {
+        pushTextBlock(
+          `[image omitted: size ${imageBytes} bytes exceeds limit ${limits.maxImageBytes} bytes]`,
+        );
+        continue;
+      }
+      emittedImages += 1;
       content.push({
         type: "image",
         data: obs.image.dataBase64,
@@ -93,7 +126,7 @@ export function createCuaReplServer(
     },
     async ({ code, timeout_ms }) => {
       const output = await session.executeCell(code, timeout_ms);
-      return formatCellResult(output);
+      return formatCellResult(output, session.outputLimits);
     },
   );
 
